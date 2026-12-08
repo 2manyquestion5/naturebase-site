@@ -7,24 +7,38 @@
 <!-- Where the page's answers come from. "app": this app, running on your
      computer (the addresses under /api/viewer/). "files": saved answers in
      the folder named on the next line; "naturebase harvest publish" writes
-     that word when it makes the website. A published page can also be
-     connected to the app on the reader's own computer ("naturebase
-     connect"); see "the source" at the top of viewer.js. -->
+     that word when it makes the website. A published page never talks to
+     the app: it only links to it. See "the source" at the top of viewer.js. -->
 <meta name="naturebase-source" content="files">
 <meta name="naturebase-answers" content="answers/">
 <!-- Which version of the website this page is. "local" everywhere except
      online, where the website's build fills in the real one (update.js). -->
 <meta name="site-version" content="local">
 <link rel="icon" href="data:,">
+<!-- Light or dark, decided before anything is drawn so the page never
+     flashes the wrong one: the choice made with the sun/moon button if
+     there is one in this browser, else the computer's own setting.
+     viewer.js keeps it up to date from here on ("light and dark"). -->
+<script>
+  (function () {
+    var theme = null;
+    try { theme = localStorage.getItem("nb-theme"); } catch (e) { /* no storage here */ }
+    if (theme !== "light" && theme !== "dark")
+      theme = window.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+    document.documentElement.dataset.theme = theme;
+  })();
+</script>
 <!--
   The data viewer: the website's front page.
 
   One screen with the dataset in the centre:
 
-    the bar on top    the collection, the study area (a chip that opens
-                      the area panel), Map or Table, the actions (check
-                      for updates, update, share as GeoPackage), the
-                      accounts, and the language
+    the bar on top    the collection, the study area (in the app a chip
+                      that opens the area panel; published a line of
+                      text), Map or Table, the actions (check for updates,
+                      update, share as GeoPackage), the accounts, light
+                      or dark, and the language (a globe that opens a
+                      short list)
     #cat              the catalogue: every dataset, grouped, with its state
                       and a tick for "harvest this one"
     #mapbox           the map: the study area in its mist (the buffer),
@@ -52,7 +66,7 @@
 </head>
 <body>
 <header class="bar">
-  <div class="brand"><b>naturebase</b><span class="soft" id="collection"></span><span class="where" id="where" hidden></span></div>
+  <div class="brand"><b>naturebase</b><span class="names"><span class="soft" id="collection"></span><span class="arealine" id="arealine" hidden></span></span></div>
   <button class="chip" id="areachip" type="button"><span class="ring"></span><span id="areatext"></span></button>
   <span class="grow"></span>
   <div class="seg" role="group"><button id="v-map" type="button"></button><button id="v-table" type="button"></button></div>
@@ -61,9 +75,21 @@
   <button id="b-share" type="button"></button>
   <button id="b-accounts" type="button"></button>
   <a class="button" id="b-download" hidden></a>
+  <button id="b-fit" type="button" hidden></button>
   <button id="b-setup" type="button" class="main" hidden></button>
-  <button id="b-disconnect" type="button" hidden></button>
-  <div class="seg" role="group" aria-label="Language"><button id="l-en" type="button">EN</button><button id="l-nl" type="button">NL</button></div>
+  <!-- Light or dark: shows the sun while the page is dark, the moon while it is light. -->
+  <button id="b-theme" type="button" class="icon">
+    <svg class="sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8"/></svg>
+    <svg class="moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg>
+  </button>
+  <!-- The language: one globe, which opens a list. viewer.js fills the
+       list from LANGUAGES, so another language adds a line, not a button. -->
+  <div class="menu" id="langmenu">
+    <button id="b-lang" type="button" class="icon" aria-haspopup="menu" aria-expanded="false" aria-controls="langlist">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a4.5 9 0 0 1 0 18M12 3a4.5 9 0 0 0 0 18"/></svg>
+    </button>
+    <div class="menulist" id="langlist" role="menu" hidden></div>
+  </div>
 </header>
 
 <div class="app" id="app">

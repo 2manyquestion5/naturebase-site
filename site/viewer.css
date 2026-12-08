@@ -15,11 +15,15 @@
 
 /* ============================== THEME ==============================
    Every colour of the page is one line below. The first block is the
-   theme by day, the second the same theme at night (used when the
-   computer is set to dark). Change a value and the whole page, map
-   included, follows. To try another theme, copy both blocks, change
-   the values, and keep the names.                                    */
+   theme by day, the second the same theme at night. Which one is used
+   is written on the page itself (<html data-theme="light"> or "dark"):
+   the choice made with the sun/moon button, else the computer's own
+   setting (viewer.html sets it before anything is drawn; viewer.js
+   keeps it). Change a value and the whole page, map included, follows.
+   To try another theme, copy both blocks, change the values, and keep
+   the names.                                                         */
 :root {
+  color-scheme: light;    /* the browser's own parts (scroll bars, date pickers) follow */
   --bg:         #f4f1fa;  /* page ground: the mist                    */
   --panel:      #fbfaff;  /* the side columns                         */
   --raised:     #ffffff;  /* cards, inputs, dialogs                   */
@@ -43,34 +47,63 @@
   --d-pressure: #c2452d;
   --d-species:  #7b3fbf;
   --d-plan:     #8f5bd6;
+  /* the national green by kind of vegetation (core/vegetation.py names
+     the groups). Farmland is quiet on purpose, so a field is not read
+     as nature. */
+  --v-forest:       #2f7d4a;
+  --v-heath_marsh:  #b2619f;
+  --v-shrubs:       #8c9a2a;
+  --v-grassland:    #7cc06a;
+  --v-public_green: #35a3a0;
+  --v-farmland:     #cbc3a4;
+  --v-other:        #8d9a8a;  /* a kind of vegetation in none of the groups */
+  /* the classes of an analysis: one colour family in three steps, high
+     darkest. Earth colours, so they are not taken for the green and blue
+     of the data, and the same by day and by night. */
+  --q-high:     #8a3d0d;
+  --q-medium:   #e0932f;
+  --q-low:      #f4dcae;
   --map-pale:   0.55;     /* how strongly the street map shows (0 to 1) */
+  --map-bright: 1;        /* how bright its lightest parts are (0 to 1)  */
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg:         #14111d;
-    --panel:      #1b1727;
-    --raised:     #231e33;
-    --ink:        #ece8f7;
-    --soft:       #a59fbd;
-    --line:       #322b47;
-    --accent:     #a995f4;
-    --accent-bg:  #2b2347;
-    --on-accent:  #14111d;
-    --mist:       #6d58c2;
-    --map:        #18141f;
-    --ok:         #5fd0ae;
-    --warn:       #e9b25a;
-    --off:        #6e6884;
-    --bad:        #f08a70;
-    --d-green:    #79c98a;
-    --d-water:    #75acf0;
-    --d-grey:     #a7a2b6;
-    --d-heat:     #f0b456;
-    --d-pressure: #f08a70;
-    --d-species:  #c29af2;
-    --d-plan:     #b99af0;
-    --map-pale:   0.35;
-  }
+:root[data-theme=dark] {
+  color-scheme: dark;
+  --bg:         #14111d;
+  --panel:      #1b1727;
+  --raised:     #231e33;
+  --ink:        #ece8f7;
+  --soft:       #a59fbd;
+  --line:       #322b47;
+  --accent:     #a995f4;
+  --accent-bg:  #2b2347;
+  --on-accent:  #14111d;
+  --mist:       #6d58c2;
+  --map:        #18141f;
+  --ok:         #5fd0ae;
+  --warn:       #e9b25a;
+  --off:        #6e6884;
+  --bad:        #f08a70;
+  --d-green:    #79c98a;
+  --d-water:    #75acf0;
+  --d-grey:     #a7a2b6;
+  --d-heat:     #f0b456;
+  --d-pressure: #f08a70;
+  --d-species:  #c29af2;
+  --d-plan:     #b99af0;
+  /* The kinds of vegetation keep their colours at night, a little lighter
+     to stay readable on dark; farmland goes darker instead, because the
+     day's pale beige would be the loudest thing on a dark map. */
+  --v-forest:       #4da06a;
+  --v-heath_marsh:  #cf86bd;
+  --v-shrubs:       #a9b84a;
+  --v-grassland:    #93d481;
+  --v-public_green: #4fc0bc;
+  --v-farmland:     #6f6a58;
+  --v-other:        #8d9a8a;
+  /* The street map is dimmed at night so it does not glare: shown more
+     faintly, and its white parts brought down to grey. */
+  --map-pale:   0.4;
+  --map-bright: 0.55;
 }
 /* ============================ end of THEME ========================== */
 
@@ -106,6 +139,19 @@ input[type=checkbox] { accent-color: var(--accent); width: 16px; height: 16px; m
 .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 10px max(16px, 2vw); border-bottom: 1px solid var(--line); background: var(--panel); }
 .brand { display: flex; align-items: baseline; gap: 8px; margin-right: 4px; }
 .brand b { font-size: 18px; font-weight: 600; letter-spacing: -.01em; }
+/* the collection's name, and under it (published) the study area as a line of text */
+.names { display: flex; flex-direction: column; line-height: 1.25; }
+.arealine { font-size: 12px; color: var(--soft); }
+/* a button that is only an icon: light or dark, the language */
+button.icon { display: inline-flex; align-items: center; justify-content: center; width: 36px; padding: 0; }
+button.icon svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+:root[data-theme=dark] #b-theme .moon, :root:not([data-theme=dark]) #b-theme .sun { display: none; }
+/* the list a globe opens: under the button, never wider than its words */
+.menu { position: relative; }
+.menulist { position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; min-width: 150px; padding: 4px; background: var(--raised); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 24px color-mix(in srgb, var(--ink) 22%, transparent); display: grid; gap: 2px; }
+.menulist button { border: 0; background: none; text-align: left; border-radius: 6px; min-height: 34px; padding: 5px 10px; }
+.menulist button:hover { background: var(--accent-bg); }
+.menulist button[aria-checked=true] { color: var(--accent); font-weight: 600; }
 .chip { display: inline-flex; align-items: center; gap: 8px; background: var(--accent-bg); border: 1px solid transparent; border-radius: 999px; padding: 6px 14px; }
 .chip:hover { border-color: var(--accent); }
 .chip .ring { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--accent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--mist) 45%, transparent); flex: none; }
@@ -126,11 +172,18 @@ input[type=checkbox] { accent-color: var(--accent); width: 16px; height: 16px; m
 .app:not(.tableview) #tbl { display: none; }
 
 /* ---- the catalogue */
-/* "On this computer": a published page that is connected to the reader's own app */
-.where { font-size: 12px; font-weight: 600; color: var(--ok); border: 1px solid var(--ok); border-radius: 999px; padding: 1px 8px; }
-/* the two commands in "naturebase on your own computer" */
+/* the steps in "naturebase on your own computer" */
 .steps { padding-left: 20px; } .steps li { margin: 10px 0; }
-pre.cmd { margin: 6px 0 0; padding: 8px 10px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; overflow-x: auto; font-size: 13px; user-select: all; }
+.steps a.button { margin-top: 6px; }
+/* A command to copy. A long one wraps instead of running out of the box,
+   so what is selected and copied is always the whole command. */
+pre.cmd { margin: 6px 0 0; padding: 8px 10px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; font-size: 13px; user-select: all; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* "How this fits your work": a short list of what is true today */
+.fits { margin: 10px 0 0; padding-left: 20px; } .fits li { margin: 8px 0; }
+/* the kinds of vegetation under a dataset's line in the legend */
+.legend .kinds { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 12px; margin: 0 0 2px 22px; font-size: 12px; color: var(--soft); }
+.legend .kinds span { display: flex; align-items: center; gap: 6px; }
+.legend .kinds i { width: 10px; height: 10px; border-radius: 2px; flex: none; }
 .intro { margin: 0 0 12px; font-size: 14px; color: var(--soft); }
 .filters { display: flex; gap: 6px; margin: 8px 0 4px; flex-wrap: wrap; }
 .filters button { min-height: 30px; padding: 3px 10px; border-radius: 999px; font-size: 13px; }
@@ -208,6 +261,48 @@ h3 { font-size: 15px; font-weight: 600; margin: 18px 0 6px; }
 .md code { font-size: 13px; background: var(--accent-bg); padding: 0 4px; border-radius: 4px; overflow-wrap: anywhere; }
 details > summary { cursor: pointer; color: var(--accent); margin: 10px 0; }
 textarea { min-height: 110px; resize: vertical; }
+
+/* ---- the analysis card: Result and Choices */
+.hq-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
+.hq-bar select { flex: 1 1 140px; width: auto; }
+.hq-question { font-size: 16px; font-weight: 500; margin: 0 0 4px; text-wrap: pretty; }
+.hq-list { margin: 4px 0; padding-left: 18px; } .hq-list li { margin: 4px 0; }
+table.hq-classes td:first-child { display: flex; align-items: center; gap: 8px; }
+table.hq-classes .sw { margin-top: 0; border: 1px solid color-mix(in srgb, var(--ink) 25%, transparent); }
+.hq-change { margin-top: 6px; }
+/* the groups of settings: each a question, one open at a time */
+.hq-groups { display: grid; gap: 6px; margin-top: 8px; }
+.hq-group { border: 1px solid var(--line); border-radius: 10px; background: var(--raised); }
+.hq-group.open { border-color: var(--accent); }
+.hq-q { width: 100%; display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; text-align: left; border: 0; background: none; padding: 10px 12px; min-height: 0; }
+.hq-q b { font-weight: 600; }
+.hq-arrow { color: var(--soft); flex: none; }
+.hq-inside { padding: 0 12px 12px; display: grid; gap: 10px; }
+/* one setting: its name, what it means, its control, the reason for its value */
+.hq-entry { border-top: 1px solid var(--line); padding-top: 10px; }
+.hq-entry p { margin: 2px 0 6px; }
+.hq-entry.changed { border-left: 3px solid var(--warn); padding-left: 9px; }
+.hq-head { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+.hq-head b { font-weight: 500; }
+.hq-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 6px 0; }
+.hq-controls label { display: inline-flex; align-items: center; gap: 6px; }
+.hq-controls select { width: auto; max-width: 100%; }
+.hq-controls input[type=number] { width: 96px; }
+.hq-name { color: var(--soft); font-size: 13px; }
+.hq-ticks { display: grid; gap: 4px; }
+/* a switch: a checkbox drawn as a slider, with yes or no beside it */
+.hq-switch input { appearance: none; width: 34px; height: 20px; border-radius: 999px; background: var(--off); position: relative; cursor: pointer; transition: background .15s; }
+.hq-switch input::after { content: ""; position: absolute; left: 2px; top: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--raised); transition: transform .15s; }
+.hq-switch input:checked { background: var(--accent); }
+.hq-switch input:checked::after { transform: translateX(14px); }
+.hq-switch input:disabled, .hq-controls select:disabled, .hq-controls input:disabled { opacity: .7; cursor: default; }
+.hq-reason { background: var(--bg); border-radius: 8px; padding: 6px 8px; }
+button.small { min-height: 28px; padding: 2px 8px; }
+.hq-kinds table { font-size: 13px; }
+.hq-save .pair { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+/* the class and its reasons at the top of a green area's pop-up */
+.maplibregl-popup-content p.why { margin: 8px 0 4px; }
+@media (prefers-reduced-motion: reduce) { .hq-switch input, .hq-switch input::after { transition: none; } }
 
 /* ---- the Rows table (in the card, or wide in place of the map) */
 .rows-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 6px; }
