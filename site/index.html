@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>naturebase data viewer</title>
+<!-- Where the page's answers come from. "app": this app, running on your
+     computer (the addresses under /api/viewer/). "files": saved answers in
+     the folder named on the next line; "naturebase harvest publish" writes
+     that word when it makes the website. A published page can also be
+     connected to the app on the reader's own computer ("naturebase
+     connect"); see "the source" at the top of viewer.js. -->
+<meta name="naturebase-source" content="files">
+<meta name="naturebase-answers" content="answers/">
+<!-- Which version of the website this page is. "local" everywhere except
+     online, where the website's build fills in the real one (update.js). -->
+<meta name="site-version" content="local">
+<link rel="icon" href="data:,">
+<!--
+  The data viewer: the website's front page.
+
+  One screen with the dataset in the centre:
+
+    the bar on top    the collection, the study area (a chip that opens
+                      the area panel), Map or Table, the actions (check
+                      for updates, update, share as GeoPackage), the
+                      accounts, and the language
+    #cat              the catalogue: every dataset, grouped, with its state
+                      and a tick for "harvest this one"
+    #mapbox           the map: the study area in its mist (the buffer),
+                      and the chosen datasets
+    #tbl              instead of the map: every dataset as one table
+    #card             the chosen dataset (About, Columns, Cleaning, Rows,
+                      Read more, History), or the area panel, or the accounts
+    #strip            what a running action says, or what keeps the
+                      collection busy elsewhere
+
+  Its look is viewer.css (the theme is at the top of that file); its
+  script is viewer.js; its answers come from /api/viewer/ (the server's
+  website/viewer.py). The round 7 sections (Home, Score, the first-run
+  setup, Settings, Guide) are still at /index.html.
+
+  MapLibre GL JS (the map) is the file vendor/maplibre-gl.js, kept next to
+  this page so the map does not depend on another website being up.
+  vendor/pmtiles.js lets the map read a published dataset's tile file.
+
+  The same page is the published website: there its answers are saved
+  files (see the two "naturebase-" lines below and the top of viewer.js).
+-->
+<link rel="stylesheet" href="vendor/maplibre-gl.css">
+<link rel="stylesheet" href="viewer.css">
+</head>
+<body>
+<header class="bar">
+  <div class="brand"><b>naturebase</b><span class="soft" id="collection"></span><span class="where" id="where" hidden></span></div>
+  <button class="chip" id="areachip" type="button"><span class="ring"></span><span id="areatext"></span></button>
+  <span class="grow"></span>
+  <div class="seg" role="group"><button id="v-map" type="button"></button><button id="v-table" type="button"></button></div>
+  <button id="b-check" type="button"></button>
+  <button id="b-update" type="button" class="main"></button>
+  <button id="b-share" type="button"></button>
+  <button id="b-accounts" type="button"></button>
+  <a class="button" id="b-download" hidden></a>
+  <button id="b-setup" type="button" class="main" hidden></button>
+  <button id="b-disconnect" type="button" hidden></button>
+  <div class="seg" role="group" aria-label="Language"><button id="l-en" type="button">EN</button><button id="l-nl" type="button">NL</button></div>
+</header>
+
+<div class="app" id="app">
+  <aside id="cat">
+    <p class="intro" id="intro" hidden></p>
+    <input type="search" id="q" autocomplete="off">
+    <div class="filters" id="filters"></div>
+    <div id="list"></div>
+    <div class="foot"><a href="/index.html" id="classic"></a><span id="published"></span></div>
+  </aside>
+  <section id="mapbox">
+    <div id="map"></div>
+    <div class="legend" id="legend"></div>
+    <div class="mapnote" id="mapnote" hidden></div>
+  </section>
+  <section id="tbl"></section>
+  <aside id="card"></aside>
+</div>
+
+<div id="strip" hidden>
+  <div class="head">
+    <span class="msg" id="stripmsg" aria-live="polite"></span>
+    <span class="prog" id="prog"><i id="progbar"></i></span>
+    <button id="b-details" type="button" class="quiet"></button>
+    <button id="b-stop" type="button"></button>
+    <button id="b-close" type="button" class="quiet"></button>
+  </div>
+  <pre id="log" hidden></pre>
+</div>
+
+<div class="sheet" id="sharesheet" hidden><div role="dialog" aria-modal="true" aria-labelledby="share-title" id="sharebody"></div></div>
+
+<!-- Shows when a newer version of the published website is online (update.js). -->
+<button type="button" class="main update" id="update-button" hidden>Update available: reload</button>
+
+<script src="vendor/maplibre-gl.js"></script>
+<script src="vendor/pmtiles.js"></script>
+<script src="viewer.js"></script>
+<script src="update.js"></script>
+</body>
+</html>

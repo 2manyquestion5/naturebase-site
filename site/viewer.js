@@ -1,0 +1,1068 @@
+// The data viewer's script (viewer.html). Explained top to bottom:
+//
+//   the source           where the answers come from: this app on your
+//                        computer, or the saved files of a published
+//                        website. The source says what it can do (CAN);
+//                        a button, tab or filter only shows when it can.
+//   words and language   every sentence comes from the server's message
+//                        files (/api/viewer/words), in English and Dutch.
+//                        Your choice is remembered in this browser; a first
+//                        visit follows the browser's own language.
+//   state                what the page knows: the collection, the area, the
+//                        catalogue rows, the chosen dataset and its card.
+//   the catalogue        the list on the left (renderCatalogue).
+//   the map              MapLibre: the area in its mist, the datasets.
+//   the card             About, Columns, Cleaning, Rows, Read more, History;
+//                        or the area panel, or the accounts.
+//   actions              check, update, share, area: they run on the server,
+//                        one at a time, and the strip at the bottom shows
+//                        their progress.
+//   watching             every few seconds the page asks whether the
+//                        collection changed or is busy elsewhere (QGIS, a
+//                        terminal), and reads it again when it changed.
+//
+// Names: maplibregl and its methods (Map, addSource, setPaintProperty,
+// fitBounds, Popup, addProtocol) are MapLibre's; pmtiles.Protocol is the
+// PMTiles library's. Everything else is this project's own.
+//
+// view is "map" (catalogue | map | card), "table" (every dataset as one
+// table) or "rows" (the chosen dataset's Rows table, wide, beside the catalogue).
+{
+  // ------------------------------------------------------ words, language
+  let WORDS = { en: {}, nl: {} };
+  let lang = (navigator.language || "").toLowerCase().startsWith("nl") ? "nl" : "en";
+  try { const saved = localStorage.getItem("nb-lang"); if (saved === "en" || saved === "nl") lang = saved; } catch (e) { /* no storage here */ }
+  const other = () => (lang === "en" ? "nl" : "en");
+  const t = (key, values) => {
+    let text = WORDS[lang][key] ?? WORDS.en[key] ?? key;
+    for (const [name, value] of Object.entries(values || {})) text = text.replaceAll("{" + name + "}", value);
+    return text;
+  };
+  const esc = text => String(text ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const fmt = n => (n === null || n === undefined || n === "") ? "–" : Number(n).toLocaleString(lang === "nl" ? "nl-NL" : "en-GB");
+  const bytes = b => !b ? "–" : b >= 1e9 ? (b / 1e9).toFixed(1) + " GB" : b >= 1e6 ? (b / 1e6).toFixed(1) + " MB" : Math.max(1, Math.round(b / 1e3)) + " kB";
+  const day = iso => iso ? String(iso).slice(0, 16).replace("T", " ") : "–";
+  const $ = id => document.getElementById(id);
+  const title = (row, language = lang) => row[`title_${language}`] || row.title_en || row.id;
+  // Addresses in a sentence become links (the account pages say where to register).
+  const linked = text => esc(text).replace(/https?:\/\/[^\s)<]+[^\s)<.,;:]/g, url => `<a href="${url}" target="_blank" rel="noopener">${url}</a>`);
+
+  // ----------------------------------------------------------- the source
+  // viewer.html says where the answers come from. "app": this app answers
+  // under /api/viewer/. "files": the page was published; every answer is a
+  // file that "naturebase harvest publish" saved in the folder ANSWERS.
+  //
+  // A published page has a third source: naturebase running on the
+  // reader's own computer ("naturebase connect"). The page then asks that
+  // app instead of the files, and is the full app on the reader's own
+  // collection. helper holds where that app is and the key it gave.
+  const meta = name => document.querySelector(`meta[name="${name}"]`)?.content || "";
+  const PUBLISHED = meta("naturebase-source") === "files";
+  const ANSWERS = meta("naturebase-answers") || "answers/";
+  let helper = null;            // { base: "http://127.0.0.1:8080", key: "..." } when connected
+  let helperFailed = null;      // the address of an app the link named but the browser could not reach
+  let FILES = PUBLISHED;        // do the answers come from saved files?
+  // What the source can do. Published files can be read and downloaded;
+  // everything that changes the collection, or needs a question answered
+  // on the spot (a page of rows, the removed features), needs the app.
+  const abilities = () => ({ change: !FILES, rows: !FILES, docs: !FILES, history: !FILES, removed: !FILES,
+                             watch: !FILES, classic: !FILES, download: FILES });
+  let CAN = abilities();
+  // An address of the app: its own page asks itself ("/api/..."), a
+  // connected website asks the app on this computer, and adds the key.
+  const app = path => (helper ? helper.base : "") + path;
+  const keyed = headers => (helper ? { ...headers, "X-Naturebase-Token": helper.key } : headers);
+  // "naturebase connect" opens the published page with #connect=<port>.<key>
+  // behind its address. The page keeps both (in this browser only), takes
+  // them out of the address bar, and asks the app whether it is there.
+  // Only a page that was given a key ever looks for the app: an ordinary
+  // visitor's browser is never asked to reach their own computer.
+  async function connectHelper() {
+    if (!PUBLISHED) return;
+    let known = null;
+    const given = location.hash.match(/^#connect=(\d{2,5})\.([\w-]{16,})$/);
+    try {
+      if (given) {
+        known = { port: given[1], key: given[2] };
+        localStorage.setItem("nb-helper", JSON.stringify(known));
+        history.replaceState(null, "", location.pathname + location.search);
+      } else known = JSON.parse(localStorage.getItem("nb-helper") || "null");
+    } catch (e) { /* no storage here: the link still works for this visit */ }
+    if (!known || !/^\d{2,5}$/.test(known.port || "")) return;
+    const base = `http://127.0.0.1:${known.port}`;
+    try {
+      const answer = await fetch(`${base}/api/viewer/hello`, { headers: { "X-Naturebase-Token": known.key }, signal: AbortSignal.timeout(5000) });
+      if (!answer.ok) throw new Error("refused");
+      helper = { base, key: known.key };
+      FILES = false; CAN = abilities();
+    } catch (e) {
+      // The app stopped (its key ends with it), or this browser does not let
+      // a website reach this computer. Forget the key; say so only when the
+      // reader just came from "naturebase connect".
+      try { localStorage.removeItem("nb-helper"); } catch (e2) { /* nothing kept */ }
+      if (given) helperFailed = base;
+    }
+  }
+  // "naturebase connect" run again while this page is open: start again with the new key.
+  if (PUBLISHED) window.addEventListener("hashchange", () => { if (location.hash.startsWith("#connect=")) location.reload(); });
+  function disconnectHelper() {
+    try { localStorage.removeItem("nb-helper"); } catch (e) { /* nothing kept */ }
+    location.reload();
+  }
+  // The file that holds the answer to a question, or null when no file does.
+  const fileOf = (path, values) => ({ "/words": "words.json", "/state": "state.json", "/catalogue": "catalogue.json",
+                                      "/dataset": `dataset/${encodeURIComponent(values.id || "")}.${lang}.json` })[path] || null;
+
+  async function ask(path, values) {
+    if (FILES) {
+      const file = fileOf(path, values || {});
+      if (!file) throw new Error(t("files_read_only"));
+      const saved = await fetch(ANSWERS + file);
+      if (!saved.ok) throw new Error(saved.statusText);
+      return saved.json();
+    }
+    const query = new URLSearchParams({ ...(values || {}), language: lang });
+    const answer = await fetch(app(`/api/viewer${path}?${query}`), { headers: keyed({}) });
+    const body = await answer.json();
+    if (!answer.ok) throw new Error(body.problem || answer.statusText);
+    return body;
+  }
+  async function send(path, values) {
+    if (FILES) throw new Error(t("files_read_only"));
+    const answer = await fetch(app(`/api/viewer${path}`), { method: "POST", headers: keyed({ "Content-Type": "application/json" }),
+                                                       body: JSON.stringify({ ...(values || {}), language: lang }) });
+    const body = await answer.json();
+    if (!answer.ok) throw new Error(body.problem || answer.statusText);
+    return body;
+  }
+
+  // ---------------------------------------------------------------- state
+  let state = null;          // /state: collection, area, busy note, change stamp
+  let rows = [];             // /catalogue rows
+  let hasArea = false;
+  let sel = null;            // the chosen dataset's id
+  let details = {};          // id -> /dataset answer (in the language it was asked in)
+  let tab = "about";
+  let view = "map";
+  let filter = "all";
+  let query = "";
+  let panel = null;          // null (the dataset card), "area" or "accounts"
+  let draft = null;          // the area panel's unsaved area
+  let preview = null;        // the server's answer for the draft
+  let suggestions = [];
+  let removedOf = null;      // the dataset whose removed features are drawn
+  const shown = new Set();   // datasets kept on the map besides the chosen one
+  let lastStamp = null, lastFinished = null, watching = null;
+  let jobFrom = 0, jobLines = [], showLog = false, jobActive = false;
+  const GROUP_ORDER = ["boundary", "zones", "species", "bottlenecks", "qualities", "plans", "aerial photos"];
+  const groupWord = group => WORDS.en["group_" + group.replace(/ /g, "_")] ? t("group_" + group.replace(/ /g, "_")) : (group || t("group_other"));
+  const rowOf = id => rows.find(row => row.id === id);
+  const capital = text => text ? text.charAt(0).toUpperCase() + text.slice(1) : "";
+  const stateWord = state => capital(WORDS[lang]["plan_state_" + state] || state);
+  // The dataset shown first: the largest harvested one with shapes that is not a boundary.
+  const firstChoice = () => {
+    const drawable = rows.filter(row => row.state === "harvested" && ["points", "lines", "areas", "mixed"].includes(row.kind));
+    const best = drawable.filter(row => row.group !== "boundary").sort((a, b) => (b.count || 0) - (a.count || 0))[0];
+    return (best || drawable[0] || rows[0] || {}).id || null;
+  };
+
+  // ---------------------------------------------------------- colours
+  // The map needs real colour values, not CSS variables: they are read from
+  // the theme (viewer.css) through a hidden element, and read again when
+  // the computer switches between day and night.
+  const probe = document.createElement("span");
+  probe.style.display = "none"; document.body.append(probe);
+  const colour = name => { probe.style.color = `var(${name})`; return getComputedStyle(probe).color; };
+  const number = name => parseFloat(getComputedStyle(document.documentElement).getPropertyValue(name)) || 0.5;
+  const markColour = row => {
+    if (!row) return colour("--d-green");
+    const words = `${row.id} ${row.title_en}`.toLowerCase();
+    if (row.group === "species") return colour("--d-species");
+    if (/water|pond|ditch|sloot|vijver/.test(words)) return colour("--d-water");
+    if (row.group === "bottlenecks") return colour(row.id.startsWith("bgt_") ? "--d-grey" : "--d-pressure");
+    if (row.group === "qualities") return colour("--d-heat");
+    if (row.group === "plans") return colour("--d-plan");
+    if (row.group === "boundary") return colour("--d-grey");
+    return colour("--d-green");
+  };
+
+  // ------------------------------------------------------------- the bar
+  function renderBar() {
+    document.documentElement.lang = lang;
+    document.title = t("page_title");
+    $("collection").textContent = state?.collection?.name || "";
+    const area = state?.area;
+    $("areatext").textContent = area && area.parts && area.parts.length
+      ? area.parts.map(part => part.name || part.label).join(" + ") + `  +${fmt((area.buffer_metres || 0) / 1000)} km`
+      : t("choose_area");
+    $("v-map").textContent = t("map"); $("v-table").textContent = t("table");
+    $("v-map").setAttribute("aria-pressed", view === "map"); $("v-table").setAttribute("aria-pressed", view === "table");
+    $("b-check").textContent = t("check");
+    const waiting = rows.filter(row => row.new_version || row.needs_area_update).length;
+    $("b-update").innerHTML = esc(t("update_changed")) + (waiting ? `<span class="count">${waiting}</span>` : "");
+    $("b-share").textContent = t("share");
+    const missing = rows.some(row => row.needs_account);
+    $("b-accounts").innerHTML = esc(t("accounts")) + (missing ? '<span class="alert" aria-hidden="true"></span>' : "");
+    $("l-en").setAttribute("aria-pressed", lang === "en"); $("l-nl").setAttribute("aria-pressed", lang === "nl");
+    $("q").placeholder = t("search");
+    $("classic").textContent = t("classic");
+    // Only what the source can do is shown.
+    for (const id of ["b-check", "b-update", "b-share", "b-accounts"]) $(id).hidden = !CAN.change;
+    $("classic").hidden = !CAN.classic; $("classic").href = app("/index.html");
+    // A published page offers the app; a connected one says where its data is.
+    $("b-setup").hidden = !FILES; $("b-setup").textContent = t("setup_button");
+    $("b-disconnect").hidden = !helper; $("b-disconnect").textContent = t("disconnect");
+    $("where").hidden = !helper; $("where").textContent = t("connected"); $("where").title = t("connected_hint");
+    $("filters").hidden = !CAN.change;
+    $("intro").hidden = !FILES; $("intro").textContent = FILES ? t("files_intro") : "";
+    $("published").textContent = FILES && state?.published ? t("published_on", { date: state.published }) : "";
+    $("update-button").textContent = t("update_available");
+    const all = CAN.download && state?.download_all;
+    $("b-download").hidden = !all;
+    if (all) { $("b-download").href = all.file; $("b-download").textContent = `${t("download_all")} (${bytes(all.bytes)})`; }
+    $("app").classList.toggle("tableview", view !== "map");
+  }
+
+  // ------------------------------------------------------- the catalogue
+  const attention = row => row.state === "failed" || row.state === "supply_yourself" || row.needs_account || row.needs_area_update;
+  function visible(row) {
+    if (query && !(row.search + " " + row.title_en.toLowerCase() + " " + row.title_nl.toLowerCase()).includes(query)) return false;
+    if (filter === "new") return row.new_version;
+    if (filter === "attention") return attention(row);
+    if (filter === "relevant") return row.relevant && row.shareable;
+    return true;
+  }
+  function flagOf(row, withCount = true) {
+    if (row.needs_account) return `<span class="flag bad">${esc(t("flag_account"))}</span>`;
+    if (row.needs_area_update) return `<span class="flag warn">${esc(t("flag_area"))}</span>`;
+    if (row.new_version) return `<span class="flag">${esc(t("flag_new"))}</span>`;
+    const count = row.count_inside ?? row.count;   // published: what lies inside the area itself
+    if (withCount && count !== null && count !== undefined) return `<span class="soft small num">${row.count_kind === "estimated" ? "~" : ""}${fmt(count)}</span>`;
+    return "";
+  }
+  function groups(list) {
+    const found = [...new Set(list.map(row => row.group))];
+    return found.sort((a, b) => (GROUP_ORDER.indexOf(a) + 1 || 99) - (GROUP_ORDER.indexOf(b) + 1 || 99));
+  }
+  function renderCatalogue() {
+    $("filters").innerHTML = [["all", t("all")], ["new", t("filter_new")], ["attention", t("filter_attention")], ["relevant", t("filter_relevant")]]
+      .map(([key, label]) => `<button type="button" data-filter="${key}" aria-pressed="${filter === key}">${esc(label)}</button>`).join("");
+    const list = rows.filter(visible);
+    $("list").innerHTML = groups(list).map(group => `<div class="group">${esc(groupWord(group))}</div>` + list.filter(row => row.group === group).map(row => `
+      <div class="row ${row.id === sel && !panel ? "sel" : ""} ${["not_chosen", "not_for_area"].includes(row.state) ? "off" : ""}" data-id="${esc(row.id)}">
+        ${row.can_tick ? `<input type="checkbox" data-tick="${esc(row.id)}" ${row.ticked ? "checked" : ""} title="${esc(t("tick_label"))}" aria-label="${esc(t("tick_label"))}: ${esc(title(row))}">` : "<span></span>"}
+        <span class="t"><span class="dot ${esc(row.state)}"></span>${esc(title(row))}<small>${esc(title(row, other()))}</small></span>${flagOf(row)}</div>`).join("")).join("");
+  }
+
+  // ------------------------------------------------------------- the map
+  let map = null, mapReady = false, popup = null;
+  const EMPTY = { type: "FeatureCollection", features: [] };
+  const drawn = new Map();       // dataset id -> its sources and layers on the map
+  // The first view is the area itself; the buffer around it is context.
+  const outlineBox = () => {
+    const outlines = state?.area?.outlines || {};
+    return (outlines.core && boxOf(outlines.core)) || (outlines.with_buffer ? boxOf(outlines.with_buffer) : null);
+  };
+  const areaName = () => (state?.area?.parts || []).map(part => part.name || part.label).filter(Boolean).join(" + ");
+  // A shape, or a piece of one, lies inside the area (nb_inside 1) or in
+  // the buffer around it (0). Inside is drawn in full colour, the buffer
+  // faded, so the area stays the subject. No mark counts as inside.
+  const INSIDE = ["==", ["coalesce", ["get", "nb_inside"], 1], 1];
+  const faded = (inside, outside) => ["case", INSIDE, inside, outside];
+  function boxOf(collection) {
+    let west = 180, south = 90, east = -180, north = -90;
+    const walk = c => { if (typeof c[0] === "number") { west = Math.min(west, c[0]); east = Math.max(east, c[0]); south = Math.min(south, c[1]); north = Math.max(north, c[1]); } else c.forEach(walk); };
+    for (const feature of collection.features || []) if (feature.geometry) walk(feature.geometry.coordinates);
+    return west <= east ? [[west, south], [east, north]] : null;
+  }
+  function startMap() {
+    if (map || typeof maplibregl === "undefined") return;
+    // A published dataset is one tile file; this teaches the map to read it.
+    if (FILES && typeof pmtiles !== "undefined") maplibregl.addProtocol("pmtiles", new pmtiles.Protocol().tile);
+    map = new maplibregl.Map({
+      container: "map", attributionControl: { compact: true }, center: [6.56, 52.99], zoom: 10,
+      // Pictures the connected app passes on (aerial photos) need its key too.
+      transformRequest: url => (helper && url.startsWith(helper.base) ? { url, headers: keyed({}) } : { url }),
+      style: { version: 8, sources: { base: { type: "raster", tiles: [state.basemap], tileSize: 256, attribution: state.basemap_attribution } },
+               layers: [{ id: "paper", type: "background", paint: { "background-color": colour("--map") } },
+                        { id: "base", type: "raster", source: "base", paint: { "raster-saturation": -0.75, "raster-opacity": number("--map-pale") } }] } });
+    map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
+    map.on("load", () => {
+      // The study area: a soft mist over the buffer, a lighter field inside, a crisp outline.
+      map.addSource("area-buffer", { type: "geojson", data: EMPTY });
+      map.addSource("area-core", { type: "geojson", data: EMPTY });
+      map.addSource("draft", { type: "geojson", data: EMPTY });
+      map.addSource("removed", { type: "geojson", data: EMPTY });
+      map.addLayer({ id: "mist", type: "fill", source: "area-buffer", paint: { "fill-color": colour("--mist"), "fill-opacity": 0.28 } });
+      map.addLayer({ id: "mist-edge", type: "line", source: "area-buffer", paint: { "line-color": colour("--mist"), "line-width": 26, "line-blur": 24, "line-opacity": 0.55 } });
+      map.addLayer({ id: "field", type: "fill", source: "area-core", paint: { "fill-color": colour("--map"), "fill-opacity": 0.45 } });
+      map.addLayer({ id: "outline", type: "line", source: "area-core", paint: { "line-color": colour("--ink"), "line-width": 1.8 } });
+      map.addLayer({ id: "draft-ring", type: "fill", source: "draft", filter: ["==", ["get", "part"], "buffer"], paint: { "fill-color": colour("--accent"), "fill-opacity": 0.16 } });
+      map.addLayer({ id: "draft-line", type: "line", source: "draft", filter: ["==", ["get", "part"], "outline"], paint: { "line-color": colour("--accent"), "line-width": 2.2, "line-dasharray": [2, 1.5] } });
+      map.addLayer({ id: "removed-area", type: "line", source: "removed", filter: ["!=", ["geometry-type"], "Point"], paint: { "line-color": colour("--bad"), "line-width": 1.4, "line-dasharray": [1, 1] } });
+      map.addLayer({ id: "removed-point", type: "circle", source: "removed", filter: ["==", ["geometry-type"], "Point"], paint: { "circle-radius": 3.5, "circle-color": colour("--raised"), "circle-stroke-color": colour("--bad"), "circle-stroke-width": 1.6 } });
+      // The row picked in the Rows table, drawn over everything else.
+      map.addSource("picked", { type: "geojson", data: EMPTY });
+      map.addLayer({ id: "picked-fill", type: "fill", source: "picked", filter: ["==", ["geometry-type"], "Polygon"], paint: { "fill-color": colour("--accent"), "fill-opacity": 0.25 } });
+      map.addLayer({ id: "picked-line", type: "line", source: "picked", filter: ["!=", ["geometry-type"], "Point"], paint: { "line-color": colour("--accent"), "line-width": 3 } });
+      map.addLayer({ id: "picked-point", type: "circle", source: "picked", filter: ["==", ["geometry-type"], "Point"], paint: { "circle-radius": 9, "circle-color": "rgba(0,0,0,0)", "circle-stroke-color": colour("--accent"), "circle-stroke-width": 3 } });
+      mapReady = true;
+      drawArea(true);
+      drawDatasets();
+    });
+    map.on("moveend", () => { fetchShapes(); rowsFollowMap(); });
+    map.on("error", () => { /* a tile or picture that did not come: the map draws what it has */ });
+    window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", recolour);
+  }
+  function recolour() {
+    if (!mapReady) return;
+    map.setPaintProperty("paper", "background-color", colour("--map"));
+    map.setPaintProperty("base", "raster-opacity", number("--map-pale"));
+    map.setPaintProperty("mist", "fill-color", colour("--mist"));
+    map.setPaintProperty("mist-edge", "line-color", colour("--mist"));
+    map.setPaintProperty("field", "fill-color", colour("--map"));
+    map.setPaintProperty("outline", "line-color", colour("--ink"));
+    for (const id of ["removed-area"]) map.setPaintProperty(id, "line-color", colour("--bad"));
+    map.setPaintProperty("picked-fill", "fill-color", colour("--accent"));
+    map.setPaintProperty("picked-line", "line-color", colour("--accent"));
+    map.setPaintProperty("picked-point", "circle-stroke-color", colour("--accent"));
+    for (const [id] of drawn) removeDataset(id);
+    drawDatasets();
+  }
+  function drawArea(fit) {
+    if (!mapReady) return;
+    const outlines = state?.area?.outlines || {};
+    map.getSource("area-buffer").setData(outlines.with_buffer || EMPTY);
+    map.getSource("area-core").setData(outlines.core || EMPTY);
+    const box = outlineBox();
+    if (fit && box) map.fitBounds(box, { padding: 30, duration: 0 });
+  }
+  function drawDraft() {
+    if (!mapReady) return;
+    map.getSource("draft").setData(preview?.shapes || EMPTY);
+    if (preview?.shapes) { const box = boxOf(preview.shapes); if (box) map.fitBounds(box, { padding: 30, duration: 300 }); }
+  }
+  function onMap() { return [...new Set([sel, ...shown])].filter(id => id && rowOf(id)); }
+  function removeDataset(id) {
+    const kept = drawn.get(id); if (!kept) return;
+    for (const layer of kept.layers) if (map.getLayer(layer)) map.removeLayer(layer);
+    if (map.getSource(kept.source)) map.removeSource(kept.source);
+    if (kept.raster && map.getSource(kept.raster)) map.removeSource(kept.raster);
+    drawn.delete(id);
+  }
+  function drawDatasets() {
+    if (!mapReady) return;
+    const wanted = onMap();
+    for (const id of [...drawn.keys()]) if (!wanted.includes(id)) removeDataset(id);
+    for (const id of wanted) {
+      if (drawn.has(id)) continue;
+      const row = rowOf(id), paint = markColour(row), source = `ds-${id}`;
+      if (row.kind === "view") {
+        // A map service is shown as a picture layer under the data (its tiles pass through naturebase's server).
+        const layers = (details[id]?.layers) || [];
+        if (!layers.length) { drawn.set(id, { source, layers: [] }); continue; }
+        const tiles = layers[layers.length - 1].tiles;
+        map.addSource(source, { type: "raster", tiles: [tiles.startsWith("/") ? (helper ? helper.base : location.origin) + tiles : tiles], tileSize: 256 });
+        map.addLayer({ id: `${source}-photo`, type: "raster", source }, "mist");
+        drawn.set(id, { source, layers: [`${source}-photo`] });
+        continue;
+      }
+      // The app sends the shapes in view as GeoJSON; published, the map
+      // reads them from the dataset's tile file (its one layer is "data").
+      const from = FILES ? { source, "source-layer": "data" } : { source };
+      if (FILES) { if (!row.tiles) { drawn.set(id, { source, layers: [] }); continue; }
+                   map.addSource(source, { type: "vector", url: "pmtiles://" + new URL(row.tiles, document.baseURI).href }); }
+      else map.addSource(source, { type: "geojson", data: EMPTY });
+      const layers = [`${source}-fill`, `${source}-edge`, `${source}-line`, `${source}-point`];
+      const fill = row.group === "plans" ? 0.12 : 0.38;
+      // Drawn under the area's outline, so the border stays a crisp line.
+      map.addLayer({ id: layers[0], type: "fill", ...from, filter: ["==", ["geometry-type"], "Polygon"], paint: { "fill-color": paint, "fill-opacity": faded(fill, fill * 0.4) } }, "outline");
+      map.addLayer({ id: layers[1], type: "line", ...from, filter: ["==", ["geometry-type"], "Polygon"], paint: { "line-color": paint, "line-width": faded(1, 0.5), "line-opacity": faded(1, 0.25) } }, "outline");
+      map.addLayer({ id: layers[2], type: "line", ...from, filter: ["==", ["geometry-type"], "LineString"], paint: { "line-color": paint, "line-width": faded(2, 1.2), "line-opacity": faded(1, 0.4) } }, "outline");
+      map.addLayer({ id: layers[3], type: "circle", ...from, filter: ["==", ["geometry-type"], "Point"], paint: { "circle-color": paint, "circle-radius": faded(4.2, 3), "circle-opacity": faded(1, 0.45), "circle-stroke-color": colour("--raised"), "circle-stroke-width": 1, "circle-stroke-opacity": faded(1, 0.4) } }, "outline");
+      for (const layer of layers) {
+        map.on("click", layer, event => showFeature(id, event));
+        map.on("mouseenter", layer, () => { map.getCanvas().style.cursor = "pointer"; });
+        map.on("mouseleave", layer, () => { map.getCanvas().style.cursor = ""; });
+      }
+      drawn.set(id, { source, layers });
+    }
+    fetchShapes();
+    renderLegend();
+  }
+  let shapeAsk = 0, cutCount = 0;
+  async function fetchShapes() {
+    if (!mapReady || FILES) return;      // published: the map fetches its own tiles
+    const asked = ++shapeAsk, bounds = map.getBounds();
+    const box = [bounds.getWest(), bounds.getSouth(), bounds.getEast(), bounds.getNorth()].map(v => v.toFixed(5)).join(",");
+    let cut = false;
+    for (const id of onMap()) {
+      const row = rowOf(id);
+      if (!row || !row.tables.length || ["raster", "view", "table", ""].includes(row.kind)) continue;
+      try {
+        const found = await ask("/shapes", { id, box });
+        if (asked !== shapeAsk) return;
+        if (map.getSource(`ds-${id}`)) map.getSource(`ds-${id}`).setData(found);
+        cut = cut || found.cut;
+      } catch (error) { /* the legend says what cannot be drawn */ }
+    }
+    cutCount = cut ? 5000 : 0;
+    $("mapnote").hidden = !cut;
+    $("mapnote").textContent = cut ? t("map_cut", { count: fmt(5000) }) : "";
+  }
+  function renderLegend() {
+    const lines = [`<div><span class="sw ring"></span><span>${esc(t("legend_area"))}, ${esc(t("legend_buffer")).toLowerCase()}</span></div>`];
+    if (state?.area?.outlines?.core && state.area.buffer_metres > 0)
+      lines.push(`<div><span class="sw fade"></span><span>${esc(areaName() ? t("legend_faded", { area: areaName() }) : t("legend_faded_plain"))}</span></div>`);
+    for (const id of onMap()) {
+      const row = rowOf(id); let note = "";
+      if (!row.tables.length && !row.bytes && row.kind !== "view") note = t("map_not_loaded");
+      else if (row.kind === "table") note = t("map_table");
+      else if (row.kind === "raster") note = t("map_raster", { file: (row.explanation_en.match(/data\/\S+\.tif/) || ["data/clean/rasters"])[0] });
+      else if (row.kind === "view") note = t("map_view");
+      lines.push(`<div><span class="sw" style="background:${markColour(row)}"></span><span>${esc(title(row))}${note ? `<br><span class="soft small">${esc(note)}</span>` : ""}</span></div>`);
+    }
+    if (removedOf) lines.push(`<div><span class="sw" style="background:${colour("--bad")}"></span><span>${esc(t("legend_removed"))}: ${esc(title(rowOf(removedOf) || { id: removedOf }))}</span></div>`);
+    $("legend").innerHTML = lines.join("");
+  }
+  function showFeature(id, event) {
+    const feature = event.features && event.features[0]; if (!feature) return;
+    const labels = Object.fromEntries((details[id]?.columns || []).map(c => [c.column_name, c[`label_${lang}`] || c.label_en || c.column_name]));
+    const cells = Object.entries(feature.properties || {}).filter(([k, v]) => v !== null && v !== "" && k !== "nb_inside" && k !== "mvt_id")
+      .map(([k, v]) => `<tr><td class="soft">${esc(labels[k] || k)}</td><td>${esc(String(v).slice(0, 200))}</td></tr>`).join("");
+    const fid = feature.properties?.feature_id;
+    // The pop-up never grows taller than half the map, so MapLibre can
+    // always place it above or below the click without cutting it off.
+    const box = map.getContainer();
+    box.style.setProperty("--popup-room", Math.max(140, Math.floor(box.clientHeight / 2) - 34) + "px");
+    if (popup) popup.remove();
+    popup = new maplibregl.Popup({ maxWidth: Math.max(220, Math.min(380, box.clientWidth - 40)) + "px" }).setLngLat(event.lngLat)
+      .setHTML(`<div class="pophead"><b>${esc(title(rowOf(id)))}</b>${CAN.rows && fid !== undefined && fid !== null ? `<button type="button" data-feature-rows="${esc(fid)}" data-feature-of="${esc(id)}">${esc(t("popup_in_rows"))}</button>` : ""}</div><table>${cells}</table>`).addTo(map);
+    // A feature that is on the Rows table's page: mark its row there too.
+    if (fid !== undefined && rowsPage && rowsPage.id === id && rowsPage.columns) {
+      const at = rowsPage.columns.indexOf("feature_id");
+      const found = at < 0 ? -1 : rowsPage.rows.findIndex(r => String(r[at]) === String(fid));
+      if (found >= 0) { picked = found; paintRows(); showPicked(rowsPage.shapes[found], false); }
+    }
+  }
+  async function toggleRemoved(id) {
+    if (!mapReady) return;
+    if (removedOf === id) { removedOf = null; map.getSource("removed").setData(EMPTY); }
+    else {
+      removedOf = id;
+      let found = EMPTY;
+      try { found = await ask("/removed", { id }); map.getSource("removed").setData(found); } catch (error) { removedOf = null; }
+      // Show the study area and every removed feature together.
+      const boxes = [outlineBox(), boxOf(found)].filter(Boolean);
+      if (boxes.length) map.fitBounds([[Math.min(...boxes.map(b => b[0][0])), Math.min(...boxes.map(b => b[0][1]))],
+                                       [Math.max(...boxes.map(b => b[1][0])), Math.max(...boxes.map(b => b[1][1]))]], { padding: 30, duration: 300 });
+    }
+    renderLegend(); renderCard();
+  }
+
+  // ------------------------------------------------------------ the card
+  function renderCard() {
+    if (!state?.collection) return;
+    if (panel === "area") return renderArea();
+    if (panel === "accounts") return renderAccounts();
+    if (!hasArea && !sel) {
+      $("card").innerHTML = `<h2>${esc(t("area_title"))}</h2><p class="soft">${esc(t("no_area"))}</p><button type="button" class="main" data-do="open-area">${esc(t("choose_area"))}</button>`;
+      return;
+    }
+    const row = rowOf(sel);
+    if (!row) { $("card").innerHTML = ""; return; }
+    const detail = details[sel];
+    // Published: no Rows, Read more or History, and Cleaning only when there are numbers.
+    const tabs = ["about", "columns", "cleaning", "rows", "docs", "history"]
+      .filter(key => CAN[key] !== false && (key !== "cleaning" || CAN.change || !detail || detail.audit));
+    if (!tabs.includes(tab)) tab = "about";
+    let body = `<p class="soft">${esc(t("loading"))}</p>`;
+    if (detail) body = ({ about: aboutTab, columns: columnsTab, cleaning: cleaningTab, rows: rowsTab, docs: docsTab, history: historyTab })[tab](row, detail);
+    $("card").innerHTML = `<h2>${esc(title(row))}</h2><p class="other">${esc(title(row, other()))}</p>
+      <div class="tabs" role="tablist">${tabs.map(key => `<button type="button" role="tab" data-tab="${key}" aria-selected="${tab === key}">${esc(t(key))}</button>`).join("")}</div>${body}`;
+  }
+  const kindWord = kind => kind ? t("kind_" + kind) : "–";
+  function aboutTab(row, d) {
+    const notices = [];
+    if (row.needs_account) notices.push(`<div class="notice">${esc(t("needs_account", { name: "GBIF" }))}<br><button type="button" data-do="open-accounts">${esc(t("open_accounts"))}</button></div>`);
+    if (row.needs_area_update) notices.push(`<div class="notice">${esc(t("needs_area"))}</div>`);
+    if (row.new_version) notices.push(`<div class="notice info">${esc(t("new_version"))}</div>`);
+    const description = d[`description_${lang}`] || d[`description_${other()}`];
+    const where = d.url ? esc(d.url) + (d.layer ? ` <span class="soft">(${esc(d.layer)})</span>` : "") : "–";
+    const facts = [
+      [t("source"), esc(d.owner || "–")], [t("licence"), esc(d.licence || "–")],
+      ...(d.contact ? [[t("contact"), esc(d.contact)]] : []),
+      [t("scope"), esc(row.scope === "national" || !row.scope ? t("national") : row.scope.replace(/;/g, ", "))],
+      [t("shapes"), esc(kindWord(row.kind))],
+      [t("features"), row.count === null ? "–" : (row.count_kind === "estimated" ? esc(t("count_estimated", { count: fmt(row.count) }))
+        : row.count_inside !== null && row.count_inside !== undefined && row.count_inside !== row.count && areaName()
+          ? esc(t("count_inside", { inside: fmt(row.count_inside), area: areaName(), count: fmt(row.count) })) : fmt(row.count))],
+      ...(row.bytes ? [[t("size"), bytes(row.bytes)]] : []),
+      [t("updated"), esc(day(row.date))],
+      ...(d.update_frequency ? [[t("update_frequency"), esc(d.update_frequency)]] : []),
+      [t("address"), where],
+      ...(d.info_link ? [[t("info_link"), `<a href="${esc(d.info_link)}" target="_blank" rel="noopener">${esc(d.info_link)}</a>`]] : []),
+      ...(d[`keywords_${lang}`] ? [[t("keywords"), esc(d[`keywords_${lang}`])]] : [])];
+    const canUpdate = CAN.change && ["harvested", "failed", "will_harvest", "supply_yourself"].includes(row.state);
+    const state = CAN.change ? `<div class="state"><span class="dot ${esc(row.state)}" style="margin-top:6px"></span><div><b>${esc(stateWord(row.state))}</b><br><span class="soft">${esc(row["explanation_" + lang] || "")}</span></div></div>` : "";
+    const download = CAN.download && row.download ? `<a class="button main" href="${esc(row.download.file)}" download>${esc(t("download_one"))} (${bytes(row.download.bytes)})</a>` : "";
+    return `${notices.join("")}
+      ${state}
+      ${description ? `<p>${esc(description)}</p>` : ""}
+      <dl class="facts">${facts.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join("")}</dl>
+      <div class="acts">${canUpdate ? `<button type="button" class="main" data-do="update-one">${esc(t("update_one"))}</button><button type="button" data-do="check-one">${esc(t("check_one"))}</button>` : ""}
+        ${CAN.change && row.state === "harvested" ? `<button type="button" data-do="clean-one">${esc(t("clean_one"))}</button>` : ""}
+        ${download}<button type="button" data-do="pin">${esc(shown.has(row.id) ? t("take_off_map") : t("show_on_map"))}</button></div>
+      ${CAN.change && row.shareable ? `<label class="check"><input type="checkbox" data-relevant="${esc(row.id)}" ${row.relevant ? "checked" : ""}><span><b style="font-weight:500">${esc(t("relevant"))}</b><br><span class="soft small">${esc(t("relevant_hint"))}</span></span></label>` : ""}`;
+  }
+  function columnsTab(row, d) {
+    if (!d.columns || !d.columns.length) return `<p class="soft">${esc(t("columns_none"))}</p>`;
+    const first = lang, second = other();
+    return `<div class="scroll"><table><thead><tr><th>${esc(t("col_column"))}</th><th>${esc(t("col_" + first))}</th><th>${esc(t("col_" + second))}</th><th>${esc(t("col_source"))}</th></tr></thead><tbody>
+      ${d.columns.map(c => `<tr><td><code>${esc(c.column_name)}</code></td><td>${esc(c["label_" + first] || "–")}</td><td class="soft">${esc(c["label_" + second] || "–")}</td><td class="soft">${esc(c.original_name || "")}</td></tr>`).join("")}</tbody></table></div>`;
+  }
+  function cleaningTab(row, d) {
+    const a = d.audit;
+    if (!a) return `<p class="soft">${esc(d.audit_problem || t("audit_none"))}</p>`;
+    const removed = a.reasons.filter(r => r.action === "removed"), changed = a.reasons.filter(r => r.action !== "removed");
+    const pct = v => a.raw ? (v / a.raw * 100).toFixed(3) : 0;
+    const label = r => capital(r["label_" + lang] || r.label);
+    let text = `<div class="eq"><span>${esc(t("raw"))}</span><b class="num">${fmt(a.raw)}</b><span>${esc(t("clean"))}</span><b class="num">${fmt(a.clean)}</b><span>${esc(t("removed"))}</span><b class="num">${fmt(a.removed)}</b></div>
+      <div class="split" aria-hidden="true"><i style="width:${pct(a.clean)}%;background:${colour("--ok")}"></i>${removed.map((r, i) => `<i style="width:${pct(r.count)}%;background:${colour("--bad")};opacity:${Math.max(0.35, 1 - i * 0.25)}"></i>`).join("")}</div>`;
+    text += !a.logged ? `<p class="soft">${esc(t("not_logged"))}</p>` : a.adds_up ? `<p class="good">${esc(t("adds_up", { raw: fmt(a.raw), clean: fmt(a.clean), removed: fmt(a.removed) }))}</p>` : `<p class="badtext">${esc(t("not_add_up"))}</p>`;
+    text += `<h3>${esc(t("removed"))}</h3>` + (removed.length ? `<table><tbody>${removed.map(r => `<tr><td>${esc(label(r))}</td><td class="num">${fmt(r.count)}</td></tr>`).join("")}</tbody></table>
+      ${CAN.removed ? `<div class="acts"><button type="button" data-do="removed">${esc(removedOf === row.id ? t("hide_removed") : t("show_removed"))}</button></div>` : ""}` : `<p class="soft">${esc(t("removed_none"))}</p>`);
+    if (changed.length) text += `<h3>${esc(t("changed"))}</h3><table><tbody>${changed.map(r => `<tr><td>${esc(label(r))}</td><td class="num">${fmt(r.count)}</td></tr>`).join("")}</tbody></table>`;
+    if (a.sightings) text += `<p class="soft small">${esc(t("sightings_note", { count: fmt(a.sightings.count), more: fmt(a.sightings.more_than_clean) }))}</p>`;
+    return text;
+  }
+  // The Rows table: the chosen dataset's clean table, a page of 100 rows at
+  // a time (/rows). The database searches, sorts and keeps only what is in
+  // the map's view; the page never holds more than one page. The same
+  // table shows in the card and, opened wide, in place of the map.
+  function rowsTab(row, d, wide = false) {
+    rowsFor(row.id);
+    if (!rowsPage && !rowsLoading) loadRows();
+    const q = rowsQuery;
+    return `<div class="rows-tools">
+        <input type="search" class="rows-q" value="${esc(q.search)}" placeholder="${esc(t("rows_search"))}" aria-label="${esc(t("rows_search"))}">
+        <label><input type="checkbox" data-rows-view ${q.inView ? "checked" : ""}><span>${esc(t("rows_in_view"))}</span></label>
+        <button type="button" data-do="${wide ? "rows-narrow" : "rows-wide"}">${esc(wide ? t("rows_back") : t("rows_wide"))}</button>
+      </div><div class="rows-body">${rowsBody()}</div>`;
+  }
+  function rowsBody() {
+    const p = rowsPage, q = rowsQuery;
+    if (!p || p.id !== q.id) return `<p class="soft">${esc(t("loading"))}</p>`;
+    if (p.problem) return `<p class="badtext">${esc(p.problem)}</p>`;
+    if (!p.columns.length) return `<p class="soft">${esc(t("rows_none"))}</p>`;
+    const labels = Object.fromEntries((details[p.id]?.columns || []).map(c => [c.column_name, c["label_" + lang] || c.label_en || c.column_name]));
+    const to = p.offset + p.rows.length;
+    const nav = `<div class="rows-nav"><span class="soft small">${esc(p.total ? t("rows_range", { from: fmt(p.offset + 1), to: fmt(to), total: fmt(p.total) }) : t("rows_found_none"))}</span><span class="grow"></span>
+      <button type="button" data-do="rows-prev" ${p.offset <= 0 ? "disabled" : ""}>‹ ${esc(t("rows_previous"))}</button><button type="button" data-do="rows-next" ${to >= p.total ? "disabled" : ""}>${esc(t("rows_next"))} ›</button></div>`;
+    const note = q.feature !== ""
+      ? `<div class="notice info small">${esc(t("rows_one_feature"))} <button type="button" data-do="rows-all">${esc(t("rows_show_all"))}</button></div>`
+      : `<p class="soft small">${esc(p.has_shape ? t("rows_hint") : t("rows_no_shapes"))}</p>`;
+    const head = p.columns.map(n => {
+      const sorted = q.sort === n ? (q.desc ? " ↓" : " ↑") : "";
+      const label = labels[n] || n;
+      return `<th><button type="button" class="sort" data-sort="${esc(n)}"${sorted ? ` aria-sort="${q.desc ? "descending" : "ascending"}"` : ""}>${esc(label)}${sorted}${label !== n ? `<small>${esc(n)}</small>` : ""}</button></th>`;
+    }).join("");
+    const cell = v => { const text = v === null || v === undefined ? "" : String(v); return `<td${text.length > 28 ? ` title="${esc(text.slice(0, 2000))}"` : ""}>${esc(text.slice(0, 200))}</td>`; };
+    const body = p.rows.map((r, i) => `<tr${i === picked ? ' class="picked"' : ""}${p.has_shape && p.shapes[i] ? ` data-pick="${i}"` : ""}>${r.map(cell).join("")}</tr>`).join("");
+    return note + nav + `<div class="rows-scroll"><table class="rows"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>` + (p.rows.length > 20 ? nav : "");
+  }
+  let rowsQuery = { id: null, offset: 0, search: "", sort: "", desc: false, inView: false, feature: "" };
+  let rowsPage = null;        // the last /rows answer, for rowsQuery.id
+  let rowsAsked = 0, rowsLoading = false, rowsTimer = null;
+  let picked = null;          // the row (on this page) shown on the map
+  let rowsKeepUntil = 0;      // a move made by picking a row does not reload the rows
+  // A new dataset starts on its first page, unsearched; "only in the map view" stays.
+  function rowsFor(id) {
+    if (rowsQuery.id === id) return;
+    rowsQuery = { id, offset: 0, search: "", sort: "", desc: false, inView: rowsQuery.inView, feature: "" };
+    rowsPage = null; picked = null; showPicked(null);
+  }
+  const rowsShowing = () => view === "rows" || (view === "map" && !panel && tab === "rows");
+  const rowsHost = () => (view === "rows" ? $("tbl") : $("card"));
+  function paintRows() { const body = rowsHost().querySelector(".rows-body"); if (body) body.innerHTML = rowsBody(); }
+  async function loadRows() {
+    const q = rowsQuery; if (!q.id) return;
+    const asked = ++rowsAsked; rowsLoading = true;
+    const values = { id: q.id, offset: q.offset };
+    if (q.search) values.search = q.search;
+    if (q.sort) { values.sort = q.sort; if (q.desc) values.desc = 1; }
+    if (q.feature !== "") values.feature = q.feature;
+    else if (q.inView && mapReady) { const b = map.getBounds(); values.box = [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()].map(v => v.toFixed(5)).join(","); }
+    let answer;
+    try { answer = await ask("/rows", values); } catch (error) { answer = { problem: error.message }; }
+    if (asked !== rowsAsked) return;
+    rowsLoading = false;
+    rowsPage = { ...answer, id: q.id };
+    picked = null;
+    if (q.feature !== "" && answer.rows && answer.rows.length === 1 && answer.shapes?.[0]) { picked = 0; showPicked(answer.shapes[0], false); }
+    paintRows();
+    const scroller = rowsHost().querySelector(".rows-scroll"); if (scroller) scroller.scrollTop = 0;
+  }
+  function rowsFollowMap() {
+    if (Date.now() < rowsKeepUntil || !rowsQuery.inView || rowsQuery.feature !== "" || !rowsShowing()) return;
+    rowsQuery.offset = 0; loadRows();
+  }
+  // A row on the map: drawn over everything, and the map goes to it.
+  function showPicked(shape, go = true) {
+    if (!mapReady) return;
+    map.getSource("picked").setData(shape ? { type: "FeatureCollection", features: [{ type: "Feature", geometry: shape, properties: {} }] } : EMPTY);
+    if (!shape || !go) return;
+    const box = boxOf({ features: [{ geometry: shape }] }); if (!box) return;
+    rowsKeepUntil = Date.now() + 2500;
+    setTimeout(() => {
+      map.resize();
+      if (box[0][0] === box[1][0] && box[0][1] === box[1][1]) map.flyTo({ center: box[0], zoom: Math.max(map.getZoom(), 16) });
+      else map.fitBounds(box, { padding: 60, maxZoom: 17 });
+    }, 0);
+  }
+  function pickRow(index) {
+    const shape = rowsPage?.shapes?.[index]; if (!shape) return;
+    picked = index;
+    if (view === "rows") { view = "map"; tab = "rows"; renderAll(); } else paintRows();
+    showPicked(shape);
+  }
+  function renderWideRows() {
+    const row = rowOf(sel);
+    if (!row) { $("tbl").innerHTML = ""; return; }
+    $("tbl").innerHTML = `<h2 class="wide">${esc(title(row))}</h2><p class="soft other">${esc(title(row, other()))}</p>${rowsTab(row, details[sel] || {}, true)}`;
+  }
+  // A small reader for the README files the harvester writes: headings,
+  // lists, tables, code and links. Everything is escaped first.
+  function markdown(text) {
+    const inline = s => esc(s).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")
+      .replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+    const out = []; let list = false, table = false;
+    const close = () => { if (list) out.push("</ul>"); if (table) out.push("</tbody></table></div>"); list = table = false; };
+    for (const raw of String(text || "").split("\n")) {
+      const line = raw.trimEnd();
+      if (/^#{1,6} /.test(line)) { close(); out.push(`<h4>${inline(line.replace(/^#+ /, ""))}</h4>`); }
+      else if (/^\s*[-*] /.test(line)) { if (!list) { close(); out.push("<ul>"); list = true; } out.push(`<li>${inline(line.replace(/^\s*[-*] /, ""))}</li>`); }
+      else if (/^\|/.test(line)) {
+        if (/^\|[\s|:-]+\|$/.test(line)) continue;
+        const cells = line.replace(/^\||\|$/g, "").split("|").map(c => c.trim());
+        if (!table) { close(); out.push(`<div class="scroll"><table><thead><tr>${cells.map(c => `<th>${inline(c)}</th>`).join("")}</tr></thead><tbody>`); table = true; }
+        else out.push(`<tr>${cells.map(c => `<td>${inline(c)}</td>`).join("")}</tr>`);
+      }
+      else if (!line.trim()) close();
+      else { close(); out.push(`<p>${inline(line)}</p>`); }
+    }
+    close();
+    return `<div class="md">${out.join("")}</div>`;
+  }
+  function docsTab(row, d) {
+    const description = d[`description_${lang}`], otherDescription = d[`description_${other()}`];
+    const files = (d.files || []).filter(name => !["README.md", "LEESMIJ.md", "notes.md"].includes(name));
+    return `${description || otherDescription ? `<h3 style="margin-top:0">${esc(t("description"))}</h3><p>${esc(description || otherDescription)}</p>` : ""}
+      ${d.catalogue_notes ? `<p class="soft">${esc(d.catalogue_notes)}</p>` : ""}
+      <h3>${esc(t("readme"))}</h3>${d["readme_" + lang] ? markdown(d["readme_" + lang]) : `<p class="soft">${esc(t("history_none"))}</p>`}
+      ${d["readme_" + other()] ? `<details><summary>${esc(t("readme_other"))}</summary>${markdown(d["readme_" + other()])}</details>` : ""}
+      <h3>${esc(t("files"))}</h3>${files.length ? `<ul>${files.map(name => `<li><a href="${app("/api/harvest/file")}?id=${encodeURIComponent(row.id)}&name=${encodeURIComponent(name)}" target="_blank" rel="noopener">${esc(name)}</a></li>`).join("")}</ul>` : `<p class="soft">${esc(t("files_none"))}</p>`}
+      <h3>${esc(t("notes"))}</h3><textarea id="notes">${esc(d.notes)}</textarea><p class="soft small">${esc(t("notes_hint", { id: row.id }))} <span id="notesaved"></span></p>`;
+  }
+  function historyTab(row, d) {
+    if (!d.history || !d.history.length) return `<p class="soft">${esc(t("history_none"))}</p>`;
+    return `<div class="scroll"><table><thead><tr><th>${esc(t("h_when"))}</th><th>${esc(t("h_stage"))}</th><th>${esc(t("h_status"))}</th><th class="num">${esc(t("h_count"))}</th></tr></thead><tbody>
+      ${d.history.map(h => `<tr><td>${esc(day(h.when))}</td><td>${esc(h.stage)}</td><td>${esc(h.status)}${h.message ? `<br><span class="soft small">${esc(h.message)}</span>` : ""}</td><td class="num">${fmt(h.count)}</td></tr>`).join("")}</tbody></table></div>`;
+  }
+
+  // ------------------------------------------------------- the area panel
+  function renderArea() {
+    const now = state.area || {};
+    const p = preview;
+    const kindWordOf = kind => t("kind_" + kind);
+    const lists = p && p.change !== "same" && p.change !== "first" ? [["refetch_n", p.refetch], ["reclean_n", p.reclean], ["not_for_area_n", p.now_not_for_area], ["for_area_n", p.now_for_area]].filter(([, ids]) => ids.length) : [];
+    const changeText = p ? t("change_" + p.change) : "";
+    $("card").innerHTML = `<h2>${esc(t("area_title"))}</h2><p class="soft">${esc(t("area_hint"))}</p>
+      <h3>${esc(t("parts"))}</h3>
+      <div class="parts">${draft.parts.map((part, i) => `<span class="chip">${esc(part.name || part.label || part.path)} <span class="soft small">${esc(part.code || "")}</span><button type="button" data-remove-part="${i}" aria-label="${esc(t("remove"))}">✕</button></span>`).join("") || `<span class="soft">${esc(t("area_needs_part"))}</span>`}</div>
+      <label for="placeq" class="small soft">${esc(t("add_place"))}</label>
+      <input type="text" id="placeq" autocomplete="off" placeholder="${esc(t("place_placeholder"))}">
+      <div id="suggest"></div>
+      <h3><label for="buf">${esc(t("buffer"))}</label></h3>
+      <div class="bufrow"><input type="range" id="buf" min="0" max="10000" step="250" value="${draft.buffer}"><input type="number" id="bufnum" min="0" max="100000" step="50" value="${draft.buffer}" aria-label="${esc(t("buffer"))} (m)"></div>
+      <p class="soft small" id="areasize">${p ? esc(t("size_area", { km2: fmt(p.area_km2), with_buffer: fmt(p.area_with_buffer_km2) })) : (now.area_km2 ? esc(t("size_area", { km2: fmt(Math.round(now.area_km2)), with_buffer: fmt(Math.round(now.area_with_buffer_km2)) })) : "")}</p>
+      <div class="box"><b>${esc(t("what_changes"))}</b><p style="margin:4px 0">${esc(changeText || t("previewing"))}</p>
+        ${lists.map(([key, ids]) => `<details><summary>${esc(t(key))}: ${ids.length}</summary><ul class="small">${ids.map(id => `<li>${esc(title(rowOf(id) || { id }))}</li>`).join("")}</ul></details>`).join("")}</div>
+      <div class="acts"><button type="button" class="main" data-do="use-area">${esc(t("use_area"))}</button><button type="button" data-do="cancel-area">${esc(t("cancel"))}</button></div>
+      <p class="small badtext" id="areaerr"></p>`;
+    renderSuggestions();
+  }
+  function renderSuggestions() {
+    const box = $("suggest"); if (!box) return;
+    box.innerHTML = suggestions === "searching" ? `<p class="soft small">${esc(t("searching"))}</p>`
+      : suggestions === "none" ? `<p class="soft small">${esc(t("nothing_found"))}</p>`
+      : suggestions.length ? `<ul class="sugg">${suggestions.map((s, i) => `<li><button type="button" data-add-part="${i}"><span>${esc(s.name)}</span><span class="soft small">${esc(t("kind_" + s.kind))} ${esc(s.code)}</span></button></li>`).join("")}</ul>` : "";
+  }
+  let findTimer = null, previewTimer = null;
+  function findPlaces(text) {
+    clearTimeout(findTimer);
+    if (text.trim().length < 2) { suggestions = []; renderSuggestions(); return; }
+    suggestions = "searching"; renderSuggestions();
+    findTimer = setTimeout(async () => {
+      try {
+        const found = await ask("/area/find", { text });
+        const taken = new Set(draft.parts.map(part => part.code));
+        suggestions = found.filter(s => !taken.has(s.code));
+        if (!suggestions.length) suggestions = "none";
+      } catch (error) { suggestions = []; }
+      renderSuggestions();
+    }, 250);
+  }
+  function previewSoon() {
+    clearTimeout(previewTimer);
+    previewTimer = setTimeout(async () => {
+      if (!draft.parts.length) { preview = null; drawDraft(); renderArea(); return; }
+      try { preview = await send("/area/preview", { parts: draft.parts, buffer: draft.buffer }); }
+      catch (error) { preview = null; if ($("areaerr")) $("areaerr").textContent = error.message; return; }
+      drawDraft();
+      const focus = document.activeElement?.id;
+      renderArea();
+      if (focus && $(focus)) $(focus).focus();
+    }, 350);
+  }
+  function openArea() {
+    panel = "area"; view = "map"; suggestions = []; preview = null;
+    const now = state.area || {};
+    draft = { parts: (now.parts || []).map(part => ({ kind: part.kind, name: part.name, code: part.code, path: part.path, layer: part.layer, label: part.label })),
+              buffer: Math.round(now.buffer_metres || 1000) };
+    renderAll();
+    if (draft.parts.length) previewSoon();
+  }
+  function closeArea() { panel = null; draft = null; preview = null; drawDraft(); renderAll(); }
+
+  // ------------------------------------------------------------ accounts
+  let accounts = null;
+  async function openAccounts() {
+    panel = "accounts"; view = "map";
+    renderAll();
+    try { accounts = await ask("/accounts"); } catch (error) { accounts = []; }
+    renderCard();
+  }
+  function renderAccounts() {
+    $("card").innerHTML = `<h2>${esc(t("accounts_title"))}</h2><p class="soft">${esc(t("accounts_hint"))}</p>
+      ${(accounts || []).map(account => `<div class="account"><div style="display:flex;justify-content:space-between;gap:8px"><b>${esc(account.name)}</b>
+        <span class="${account.complete ? "good" : "badtext"} small">${esc(account.complete ? t("account_complete") : t("account_incomplete"))}</span></div>
+        <p class="soft small" style="margin:4px 0 0">${esc(t("used_by"))}: ${account.datasets.map(d => esc(d.title)).join(", ") || "–"}</p>
+        ${account.keys.map(key => `<div class="key"><label for="key-${esc(key.name)}">${esc(key.label)}</label>
+          <span class="soft small"> ${esc(key.set ? `${t("key_set")} (${key.shown})` : t("key_not_set"))}</span>
+          <p class="soft small" style="margin:2px 0">${esc(key.about)} ${linked(key.where)}</p>
+          <div class="pair"><input type="${key.secret ? "password" : "text"}" id="key-${esc(key.name)}" autocomplete="off"><button type="button" data-save-key="${esc(key.name)}">${esc(t("save"))}</button></div></div>`).join("")}
+        <div class="acts"><button type="button" data-test-account="${esc(account.id)}">${esc(t("test"))}</button></div><p class="small" id="test-${esc(account.id)}"></p></div>`).join("")}
+      <div class="acts"><button type="button" data-do="close-panel">${esc(t("close"))}</button></div>`;
+  }
+
+  // ---------------------------------------------------------- the table
+  function renderTable() {
+    if (!CAN.change) {
+      // Published: every dataset is there and up to date; who made it and under which licence matters more.
+      $("tbl").innerHTML = `<div class="scroll"><table><thead><tr><th>${esc(t("t_dataset"))}</th><th>${esc(t("t_theme"))}</th><th class="num">${esc(t("features"))}</th><th>${esc(t("updated"))}</th><th>${esc(t("t_source"))}</th></tr></thead><tbody>
+        ${rows.filter(visible).map(row => `<tr data-id="${esc(row.id)}" style="cursor:pointer"><td>${esc(title(row))}<br><span class="soft small">${esc(title(row, other()))}</span></td>
+          <td>${esc(groupWord(row.group))}<br><span class="soft small">${esc(row.scope === "national" || !row.scope ? t("national") : row.scope)}</span></td>
+          <td class="num">${row.count === null ? "–" : fmt(row.count)}</td><td class="num">${esc(day(row.date).slice(0, 10))}</td>
+          <td>${esc(row.owner || "–")}<br><span class="soft small">${esc(row.licence || "")}</span></td></tr>`).join("")}</tbody></table></div>`;
+      return;
+    }
+    $("tbl").innerHTML = `<div class="scroll"><table><thead><tr><th>${esc(t("t_dataset"))}</th><th>${esc(t("t_theme"))}</th><th>${esc(t("t_state"))}</th><th class="num">${esc(t("features"))}</th><th>${esc(t("updated"))}</th><th>${esc(t("filter_relevant"))}</th></tr></thead><tbody>
+      ${rows.filter(visible).map(row => `<tr data-id="${esc(row.id)}" style="cursor:pointer"><td>${esc(title(row))}<br><span class="soft small">${esc(title(row, other()))}</span></td>
+        <td>${esc(groupWord(row.group))}<br><span class="soft small">${esc(row.scope === "national" ? t("national") : row.scope)}</span></td>
+        <td><span class="dot ${esc(row.state)}"></span>${esc(stateWord(row.state))} ${flagOf(row, false)}<br><span class="soft small">${esc(row["explanation_" + lang])}</span></td>
+        <td class="num">${row.count === null ? "–" : fmt(row.count)}</td><td class="num">${esc(day(row.date))}</td><td>${row.shareable ? (row.relevant ? "✓" : "–") : ""}</td></tr>`).join("")}</tbody></table></div>`;
+  }
+
+  // ------------------------------------------------------- the share dialog
+  function openShare() {
+    const can = rows.filter(row => row.shareable);
+    if (!can.length) { stripMessage(t("share_nothing")); return; }
+    $("sharebody").innerHTML = `<h2 id="share-title">${esc(t("share_title"))}</h2><p class="soft">${esc(t("share_hint"))}</p>
+      <p class="small soft">${esc(t("share_relevant_note"))}</p>
+      <div class="acts" style="margin-top:4px"><button type="button" data-share-all="1">${esc(t("select_all"))}</button><button type="button" data-share-all="0">${esc(t("select_none"))}</button></div>
+      <div class="ticks">${can.map(row => `<label><input type="checkbox" data-share="${esc(row.id)}" ${row.relevant ? "checked" : ""}><span class="grow">${esc(title(row))}</span><span class="soft small num">${row.count === null ? "" : fmt(row.count)}</span></label>`).join("")}</div>
+      <label class="check" style="margin-top:6px"><input type="checkbox" id="share-raw"><span>${esc(t("share_raw"))}</span></label>
+      <p style="margin:14px 0 0">${esc(t("share_always"))}</p><ul class="inc"><li>${esc(t("inc_overview"))}</li><li>${esc(t("inc_log"))}</li><li>${esc(t("inc_names"))}</li><li>${esc(t("inc_docs"))}</li></ul>
+      <p>${esc(t("share_file"))}: <code>${esc(state.exports_folder)}</code></p>
+      <p class="small badtext" id="share-err"></p>
+      <div class="acts"><button type="button" class="main" data-do="share-now">${esc(t("share_do"))}</button><button type="button" data-do="share-cancel">${esc(t("cancel"))}</button></div>`;
+    $("sharesheet").hidden = false;
+    $("sharebody").querySelector("[data-do=share-now]").focus();
+  }
+  async function shareNow() {
+    const boxes = [...document.querySelectorAll("[data-share]")];
+    const ids = boxes.filter(box => box.checked).map(box => box.dataset.share);
+    if (!ids.length) { $("share-err").textContent = t("share_none"); return; }
+    try {
+      // A changed tick changes the dataset's "relevant" mark too, so the next share starts from it.
+      for (const box of boxes) {
+        const row = rowOf(box.dataset.share);
+        if (row && row.relevant !== box.checked) { await send("/relevant", { id: row.id, on: box.checked }); row.relevant = box.checked; }
+      }
+      await startAction("/share", { ids, raw: $("share-raw").checked });
+      $("sharesheet").hidden = true;
+    } catch (error) { $("share-err").textContent = error.message; }
+  }
+
+  // ------------------------------------------------- the app on your computer
+  // What a published page says about using naturebase on your own data: the
+  // two commands, and what happens then. The install command comes from the
+  // website's maker ([site] install in publish.toml).
+  function openSetup(failed) {
+    const install = state?.install || "";
+    const code = text => `<pre class="cmd"><code>${esc(text)}</code></pre>`;
+    $("sharebody").innerHTML = `<h2 id="share-title">${esc(t("setup_title"))}</h2>
+      ${failed ? `<div class="notice">${esc(t("connect_failed"))}<br><a class="button main" href="${esc(failed)}/" target="_blank" rel="noopener">${esc(t("connect_open"))}</a></div>` : ""}
+      <p>${esc(t("setup_text"))}</p><p class="soft">${esc(t("setup_private"))}</p>
+      <ol class="steps"><li>${esc(t("setup_step_install"))}${install ? code(install) : `<br><span class="soft">${esc(t("setup_install_ask"))}</span>`}</li>
+        <li>${esc(t("setup_step_start"))}${code("naturebase connect")}<span class="soft small">${esc(t("setup_not_found"))}</span></li>
+        <li>${esc(t("setup_step_done"))}</li></ol>
+      <div class="acts"><button type="button" class="main" data-do="share-cancel">${esc(t("close"))}</button></div>`;
+    $("sharesheet").hidden = false;
+    $("sharebody").querySelector("[data-do=share-cancel]").focus();
+  }
+
+  // ----------------------------------------------------- actions, the strip
+  function stripMessage(text, kind) {
+    $("strip").hidden = false; $("strip").className = kind || "";
+    $("stripmsg").textContent = text; $("prog").hidden = true; $("b-stop").hidden = true;
+    $("b-close").hidden = false; $("b-details").hidden = !jobLines.length;
+  }
+  async function startAction(path, values) {
+    try {
+      await send(path, values);
+      jobFrom = 0; jobLines = []; showLog = false; jobActive = true;
+      followJob();
+    } catch (error) { stripMessage(error.message, "busy"); throw error; }
+  }
+  let following = null;
+  function followJob() {
+    clearTimeout(following);
+    following = setTimeout(async () => {
+      let told;
+      try { told = await ask("/progress", { from: jobFrom }); } catch (error) { followJob(); return; }
+      jobFrom = told.next; jobLines.push(...told.lines);
+      $("strip").hidden = false; $("strip").className = "";
+      $("log").textContent = jobLines.join("\n"); $("log").hidden = !showLog;
+      $("b-details").hidden = false; $("b-details").textContent = showLog ? t("hide_details") : t("details");
+      if (told.running) {
+        const far = told.far;
+        $("stripmsg").textContent = far ? t("running_far", { title: far.title, position: far.position, count: far.count }) : (jobLines.filter(l => l.trim()).slice(-1)[0] || t("loading"));
+        $("prog").hidden = false; $("prog").classList.toggle("unknown", !far);
+        $("progbar").style.width = far ? Math.round((far.position - 1) / far.count * 100) + "%" : "30%";
+        $("b-stop").hidden = false; $("b-stop").textContent = t("stop"); $("b-close").hidden = true;
+        followJob();
+      } else {
+        const failed = told.result && told.result.failed;
+        const file = told.result && told.result.file;
+        $("stripmsg").textContent = summary(told);
+        $("prog").hidden = true; $("b-stop").hidden = true; $("b-close").hidden = false;
+        $("strip").className = failed ? "busy" : "";
+        if (told.action === "area_set" && !failed) { panel = null; draft = null; preview = null; drawDraft(); }
+        await reload(told.action === "area_set");
+        if (told.action === "check" && !failed) $("stripmsg").textContent = summary(told);
+        jobActive = false;
+      }
+    }, 700);
+  }
+  // One sentence for how an action ended; the details hold everything it said.
+  function summary(told) {
+    const result = told.result || {};
+    if (result.problem) return result.problem;
+    if (told.action === "check") return t("checked", { count: fmt(result.checked || 0), changed: fmt(rows.filter(row => row.new_version).length) });
+    if (told.action === "area_set") return result.failed ? t("failed") : t("area_saved");
+    if (told.action === "share") return result.failed ? t("failed") : t("shared", { file: result.file || "", count: fmt((result.datasets || []).length) });
+    if (["update", "update_all", "clean"].includes(told.action)) {
+      const done = (result.done || []).length + (result.skipped || []).length, failedList = result.failed || [];
+      if (result.stopped) return t("stopped_summary", { done: fmt(done), left: fmt((result.not_done || []).length) });
+      return failedList.length ? t("update_failed", { done: fmt(done), failed: fmt(failedList.length), ids: failedList.join(", ") }) : t("update_done", { done: fmt(done) });
+    }
+    return result.failed ? t("failed") : t("done");
+  }
+  function busyNote() {
+    if (!state?.busy || (state.running)) return false;
+    const b = state.busy;
+    $("strip").hidden = false; $("strip").className = "busy";
+    $("stripmsg").textContent = t(b.by === "web" ? "busy_web" : "busy_command", { what: b.what, since: b.since });
+    $("prog").hidden = false; $("prog").classList.add("unknown");
+    $("b-stop").hidden = false; $("b-stop").textContent = t("stop"); $("b-close").hidden = true; $("b-details").hidden = true;
+    return true;
+  }
+
+  // ------------------------------------------------------------- loading
+  async function loadDetail(id) {
+    if (!id) return;
+    try { details[id] = await ask("/dataset", { id }); details[id].language = lang; }
+    catch (error) { details[id] = { columns: [], rows: [], history: [], files: [], audit: null, audit_problem: error.message }; }
+    if (id === sel) { renderCard(); if (view === "rows") paintRows(); document.body.dataset.card = id; }
+    const row = rowOf(id);
+    if (row && row.kind === "view" && mapReady) { removeDataset(id); drawDatasets(); }
+  }
+  async function reload(fit) {
+    try {
+      state = await ask("/state");
+      if (state.collection) {
+        const catalogue = await ask("/catalogue");
+        rows = catalogue.rows; hasArea = catalogue.has_area;
+      }
+    } catch (error) { stripMessage(error.message, "busy"); return; }
+    lastStamp = state.stamp; lastFinished = state.finished;
+    if (!state.collection) return renderNoCollection();
+    if (sel && !rowOf(sel)) sel = null;
+    // A published page opens with the layers its maker chose (first_on_map in publish.toml).
+    const first = (state.first_on_map || []).filter(rowOf);
+    if (!sel && first.length) { sel = first[0]; for (const id of first) shown.add(id); }
+    if (!sel) sel = firstChoice();
+    details = {};
+    rowsPage = null;
+    renderAll();
+    startMap();
+    drawArea(fit);
+    for (const [id] of drawn) removeDataset(id);
+    drawDatasets();
+    await loadDetail(sel);
+    if (accounts && panel === "accounts") { accounts = await ask("/accounts"); renderCard(); }
+    if (!state.running) busyNote();
+  }
+  function renderNoCollection() {
+    $("app").innerHTML = `<div class="empty"><h2>${esc(t("no_collection"))}</h2><p class="soft">${esc(t("no_collection_text"))}</p><a href="${app("/index.html#home")}"><button type="button" class="main">${esc(t("open_setup"))}</button></a></div>`;
+    $("app").style.display = "block";
+    renderBar();
+  }
+  function renderAll() {
+    renderBar(); renderCatalogue();
+    if (view === "map") { renderCard(); renderLegend(); if (map) setTimeout(() => map.resize(), 0); }
+    else if (view === "rows") renderWideRows();
+    else renderTable();
+  }
+  // Every few seconds: is the collection busy elsewhere, or did it change?
+  function watch() {
+    clearTimeout(watching);
+    watching = setTimeout(async () => {
+      try {
+        const now = await ask("/state");
+        // A collection was started in the setup (another tab): begin again with it.
+        if (!state.collection && now.collection) { location.reload(); return; }
+        const changed = now.stamp !== lastStamp && !now.running && !(now.busy);
+        const wasBusy = state?.busy;
+        state.busy = now.busy; state.running = now.running;
+        if (now.busy && !now.running) busyNote();
+        else if (wasBusy && !now.busy) { $("strip").hidden = true; }
+        if (changed && lastStamp !== null && !jobActive) { await reload(false); stripMessage(t("changed_elsewhere")); }
+        else if (changed) { lastStamp = now.stamp; }
+      } catch (error) { /* the server is away for a moment */ }
+      watch();
+    }, 3000);
+  }
+
+  // -------------------------------------------------------------- events
+  document.addEventListener("click", async event => {
+    const el = event.target.closest("button, .row, tr[data-id], tr[data-pick], input[type=checkbox], a");
+    if (!el || el.tagName === "A") return;
+    const d = el.dataset;
+    try {
+      if (d.tick) { event.stopPropagation(); await send("/tick", { id: d.tick, on: el.checked }); await reload(false); return; }
+      if (d.relevant) { await send("/relevant", { id: d.relevant, on: el.checked }); const row = rowOf(d.relevant); if (row) row.relevant = el.checked; renderCatalogue(); return; }
+      if (d.share !== undefined || el.id === "share-raw") return;
+      // The Rows table: pick a row, sort by a heading, only the map's view, a feature from the map.
+      if (d.pick !== undefined) { pickRow(Number(d.pick)); return; }
+      if (d.sort) { rowsQuery.desc = rowsQuery.sort === d.sort ? !rowsQuery.desc : false; rowsQuery.sort = d.sort; rowsQuery.offset = 0; paintRows(); await loadRows(); return; }
+      if (d.rowsView !== undefined) { rowsQuery.inView = el.checked; rowsQuery.offset = 0; await loadRows(); return; }
+      if (d.featureRows !== undefined) {
+        if (popup) popup.remove();
+        if (sel !== d.featureOf) { sel = d.featureOf; drawDatasets(); }
+        rowsFor(sel); rowsQuery.feature = d.featureRows; rowsQuery.offset = 0; rowsPage = null;
+        panel = null; tab = "rows"; renderAll();
+        if (!details[sel] || details[sel].language !== lang) await loadDetail(sel);
+        return;
+      }
+      if (el.matches(".row, tr[data-id]")) { sel = el.dataset.id; panel = null; if (view === "table") view = "map"; tab = tab || "about"; renderAll(); drawDatasets(); if (!details[sel] || details[sel].language !== lang) await loadDetail(sel); return; }
+      if (d.filter) { filter = d.filter; renderAll(); return; }
+      if (d.tab) { tab = d.tab; renderCard(); return; }
+      if (d.addPart !== undefined) { const s = suggestions[Number(d.addPart)]; draft.parts.push({ kind: s.kind, name: s.name, code: s.code }); suggestions = []; renderArea(); $("placeq").focus(); previewSoon(); return; }
+      if (d.removePart !== undefined) { draft.parts.splice(Number(d.removePart), 1); renderArea(); previewSoon(); return; }
+      if (d.saveKey) { const input = $("key-" + d.saveKey); await send("/account", { name: d.saveKey, value: input.value }); input.value = ""; accounts = await ask("/accounts"); renderCard(); await reload(false); return; }
+      if (d.testAccount) { const out = $("test-" + d.testAccount); out.textContent = t("testing"); const r = await send("/account/test", { kind: d.testAccount }); out.textContent = r.said; out.className = "small " + (r.ok ? "good" : "badtext"); return; }
+      if (d.shareAll !== undefined) { for (const box of document.querySelectorAll("[data-share]")) box.checked = d.shareAll === "1"; return; }
+      switch (d.do || el.id) {
+        case "areachip": case "open-area": if (CAN.change) openArea(); else { view = "map"; renderAll(); drawArea(true); } break;
+        case "use-area": if (!draft.parts.length) { $("areaerr").textContent = t("area_needs_part"); break; } await startAction("/area/set", { parts: draft.parts, buffer: draft.buffer }); break;
+        case "cancel-area": case "close-panel": closeArea(); break;
+        case "open-accounts": case "b-accounts": openAccounts(); break;
+        case "v-map": view = "map"; renderAll(); break;
+        case "v-table": view = "table"; renderAll(); break;
+        case "rows-wide": view = "rows"; tab = "rows"; renderAll(); break;
+        case "rows-narrow": view = "map"; renderAll(); break;
+        case "rows-prev": rowsQuery.offset = Math.max(0, rowsQuery.offset - (rowsPage?.size || 100)); await loadRows(); break;
+        case "rows-next": rowsQuery.offset += rowsPage?.size || 100; await loadRows(); break;
+        case "rows-all": rowsQuery.feature = ""; rowsQuery.offset = 0; showPicked(null); await loadRows(); break;
+        case "l-en": case "l-nl": lang = el.id.slice(2); try { localStorage.setItem("nb-lang", lang); } catch (e) { /* no storage */ } details = {};
+          if (panel === "accounts") accounts = await ask("/accounts");
+          renderAll(); await loadDetail(sel); break;
+        case "b-check": await startAction("/run", { action: "check" }); break;
+        case "b-update": await startAction("/run", { action: "update" }); break;
+        case "update-one": await startAction("/run", { action: "update", id: sel }); break;
+        case "check-one": await startAction("/run", { action: "check", id: sel }); break;
+        case "clean-one": await startAction("/run", { action: "clean", id: sel }); break;
+        case "pin": shown.has(sel) ? shown.delete(sel) : shown.add(sel); drawDatasets(); renderCard(); break;
+        case "removed": await toggleRemoved(sel); break;
+        case "b-share": openShare(); break;
+        case "b-setup": openSetup(null); break;
+        case "b-disconnect": disconnectHelper(); break;
+        case "share-now": await shareNow(); break;
+        case "share-cancel": $("sharesheet").hidden = true; break;
+        case "b-stop": await send("/stop"); $("stripmsg").textContent = t("stopping"); break;
+        case "b-close": $("strip").hidden = true; jobLines = []; break;
+        case "b-details": showLog = !showLog; $("log").hidden = !showLog; $("log").textContent = jobLines.join("\n"); el.textContent = showLog ? t("hide_details") : t("details"); break;
+      }
+    } catch (error) { if (!$("strip").hidden && $("strip").className === "busy") return; stripMessage(error.message, "busy"); }
+  });
+  let notesTimer = null;
+  document.addEventListener("input", event => {
+    const el = event.target;
+    if (el.id === "q") { query = el.value.trim().toLowerCase(); renderCatalogue(); if (view === "table") renderTable(); }
+    if (el.id === "placeq") findPlaces(el.value);
+    if (el.matches(".rows-q")) {
+      rowsQuery.search = el.value.trim(); rowsQuery.offset = 0; rowsQuery.feature = "";
+      clearTimeout(rowsTimer); rowsTimer = setTimeout(loadRows, 350);
+    }
+    if (el.id === "buf" || el.id === "bufnum") {
+      draft.buffer = Math.max(0, Math.min(100000, Number(el.value) || 0));
+      if (el.id === "buf") $("bufnum").value = draft.buffer; else $("buf").value = draft.buffer;
+      previewSoon();
+    }
+    if (el.id === "notes") {
+      clearTimeout(notesTimer);
+      notesTimer = setTimeout(async () => {
+        try { await fetch(app("/api/harvest/notes"), { method: "POST", headers: keyed({ "Content-Type": "application/json" }), body: JSON.stringify({ id: sel, text: el.value }) });
+              if (details[sel]) details[sel].notes = el.value; $("notesaved").textContent = t("notes_saved"); } catch (error) { /* tried */ }
+      }, 600);
+    }
+  });
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape" && !$("sharesheet").hidden) $("sharesheet").hidden = true;
+    if (event.key === "Enter" && event.target.id === "placeq" && Array.isArray(suggestions) && suggestions.length) {
+      const s = suggestions[0]; draft.parts.push({ kind: s.kind, name: s.name, code: s.code }); suggestions = []; renderArea(); $("placeq").focus(); previewSoon();
+    }
+  });
+
+  // --------------------------------------------------------------- start
+  (async () => {
+    await connectHelper();
+    try { WORDS = await ask("/words"); } catch (error) { /* the page still works, in its keys */ }
+    if (helper) {
+      // The website can be newer than the app on this computer and know
+      // words the app does not: take those from the website's own files.
+      try { const own = await (await fetch(ANSWERS + "words.json")).json();
+            for (const language of Object.keys(own)) WORDS[language] = { ...own[language], ...(WORDS[language] || {}) }; } catch (error) { /* the app's words will do */ }
+    }
+    await reload(true);
+    if (helperFailed) openSetup(helperFailed);
+    // Tests (and anyone curious) can wait for this mark: the page has drawn its first view.
+    document.body.dataset.ready = "yes";
+    // An action that was already running when the page opened (a reload) is followed.
+    if (state?.running) { jobActive = true; followJob(); }
+    if (CAN.watch) watch();
+  })();
+}
