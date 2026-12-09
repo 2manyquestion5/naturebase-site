@@ -1,38 +1,54 @@
-// The data viewer's script (viewer.html). Explained top to bottom:
+// naturebase's one page (viewer.html). Explained top to bottom:
 //
 //   words and language   every sentence comes from the server's message
 //                        files (/api/viewer/words), in English and Dutch.
 //                        Your choice is remembered in this browser; a first
 //                        visit follows the browser's own language.
-//   light and dark       the sun/moon button; a first visit follows the
+//   light and dark       the moon button; a first visit follows the
 //                        computer's own setting.
 //   the source           where the answers come from: this app on your
 //                        computer, or the saved files of a published
 //                        website. The source says what it can do (CAN);
-//                        a button, tab or filter only shows when it can.
-//   state                what the page knows: the collection, the area, the
-//                        catalogue rows, the chosen dataset and its card.
-//   the catalogue        the list on the left (renderCatalogue).
-//   the map              MapLibre: the area in its mist, the datasets.
-//   the card             About, Columns, Cleaning, Rows, Read more, History;
-//                        or the area panel, or the accounts.
-//   the analysis card    an analysis (habitat quality) has a card of its
-//                        own: Result (the question, the result, the data,
-//                        the limits) and Choices (every setting, in groups
-//                        named as questions, with Run again and profiles).
-//   actions              check, update, share, area: they run on the server,
-//                        one at a time, and the strip at the bottom shows
-//                        their progress.
+//                        a button or a menu only shows when it can.
+//   state                what the page knows: the collection, the datasets,
+//                        which tab and view, the opened dataset.
+//   a dataset in its     its profile (how much there is of what, inside the
+//   own terms            study area), the column it is coloured by, and
+//                        what its values are called and which colour they
+//                        have (value_labels.csv).
+//   the top cards        the brand with the two tabs (Data, Analysis), the
+//                        view switch (Map, Table, Overview), search, "needs
+//                        attention", the Collection menu.
+//   the left card        Data: "Your data", every dataset with its eye; the
+//                        opened one explains itself. Analysis: the chosen
+//                        analysis with its question, result and choices.
+//   the hero             Map, or a card over the map: the Table of the
+//                        opened dataset, or the Overview in charts.
+//   the map              MapLibre, in six fixed layers: the street map
+//                        (basemap.js), protected nature in grey, the
+//                        surroundings, the data in colour inside the study
+//                        area, its outline, the names on top.
+//   the sheets           everything that used to be a page of its own is a
+//                        card in the middle of the screen: About a dataset,
+//                        the accounts, the map's look, Publish, Share,
+//                        Settings, the Guide, starting a collection.
+//   actions              check, update, share, publish, area, run: they run
+//                        on the server, one at a time, and the strip at the
+//                        bottom shows their progress.
 //   watching             every few seconds the page asks whether the
 //                        collection changed or is busy elsewhere (QGIS, a
 //                        terminal), and reads it again when it changed.
 //
+// The rule between the tabs: the data itself (what it is, where it comes
+// from, whether it is up to date, its own values) is always in Data. What
+// a question does with the data (its choices, its grouping, its result) is
+// always in Analysis. A dataset is never listed in Analysis and an
+// analysis never in Data; the only crossing is "Made from" in Analysis.
+//
 // Names: maplibregl and its methods (Map, addSource, setPaintProperty,
 // fitBounds, Popup, addProtocol) are MapLibre's; pmtiles.Protocol is the
-// PMTiles library's. Everything else is this project's own.
-//
-// view is "map" (catalogue | map | card), "table" (every dataset as one
-// table) or "rows" (the chosen dataset's Rows table, wide, beside the catalogue).
+// PMTiles library's. nbCharts is charts.js, nbBasemap is basemap.js.
+// Everything else is this project's own.
 {
   // ------------------------------------------------------ words, language
   // The languages of the page: the code the message files use, and the
@@ -55,13 +71,32 @@
   const bytes = b => !b ? "–" : b >= 1e9 ? (b / 1e9).toFixed(1) + " GB" : b >= 1e6 ? (b / 1e6).toFixed(1) + " MB" : Math.max(1, Math.round(b / 1e3)) + " kB";
   const day = iso => iso ? String(iso).slice(0, 16).replace("T", " ") : "–";
   const $ = id => document.getElementById(id);
-  const title = (row, language = lang) => row[`title_${language}`] || row.title_en || row.id;
+  // A dataset's name on the page. A name that starts with its own short
+  // tag ("BGT vegetated terrain", tag BGT) is shown without it: the tag
+  // stands beside the name already.
+  const title = (row, language = lang) => {
+    const full = row[`title_${language}`] || row.title_en || row.id;
+    return row.tag && full.toUpperCase().startsWith(row.tag + " ") ? capital(full.slice(row.tag.length + 1)) : full;
+  };
   // Addresses in a sentence become links (the account pages say where to register).
   const linked = text => esc(text).replace(/https?:\/\/[^\s)<]+[^\s)<.,;:]/g, url => `<a href="${url}" target="_blank" rel="noopener">${url}</a>`);
+  const capital = text => text ? text.charAt(0).toUpperCase() + text.slice(1) : "";
+  const lower = text => text ? text.charAt(0).toLowerCase() + text.slice(1) : "";
+  const remembered = (name, otherwise) => { try { const kept = localStorage.getItem(name); return kept === null ? otherwise : JSON.parse(kept); } catch (e) { return otherwise; } };
+  const remember = (name, value) => { try { localStorage.setItem(name, JSON.stringify(value)); } catch (e) { /* no storage here: it holds for this visit */ } };
+  // The small pictures on buttons, drawn as lines.
+  const ICON = {
+    eye: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.6"/></svg>',
+    eyeOff: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z" opacity=".55"/></svg>',
+    down: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>',
+    right: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>',
+    update: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.3-4.3L4 8.5M4 4v4.5h4.5M4 13a8 8 0 0 0 14.3 4.3L20 15.5M20 20v-4.5h-4.5"/></svg>',
+    close: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>',
+  };
 
   // ------------------------------------------------------- light and dark
   // The page is light or dark: <html data-theme="..."> says which, and the
-  // theme in viewer.css follows it. A small script in viewer.html sets it
+  // colours in themes.css follow it. A small script in viewer.html sets it
   // before anything is drawn. A first visit follows the computer's setting,
   // and keeps following it. A click on the sun/moon button switches, and
   // that choice is remembered in this browser from then on.
@@ -83,7 +118,7 @@
   //
   // The two never meet. A published page reads its own files and nothing
   // else: it does not look for, ask or change the app on the reader's
-  // computer. It only links to it ("Use it on my own data").
+  // computer. It only links to it ("Use naturebase on your own data").
   const meta = name => document.querySelector(`meta[name="${name}"]`)?.content || "";
   const FILES = meta("naturebase-source") === "files";   // do the answers come from saved files?
   const ANSWERS = meta("naturebase-answers") || "answers/";
@@ -91,12 +126,15 @@
   const APP_ADDRESS = "http://localhost:8080/";
   // What the source can do. Published files can be read and downloaded;
   // everything that changes the collection, or needs a question answered
-  // on the spot (a page of rows, the removed features), needs the app.
-  const CAN = { change: !FILES, rows: !FILES, docs: !FILES, history: !FILES, removed: !FILES,
-                watch: !FILES, classic: !FILES, download: FILES };
+  // on the spot (searching a table, the removed features), needs the app.
+  const CAN = { change: !FILES, sort: !FILES, docs: !FILES, history: !FILES, removed: !FILES,
+                watch: !FILES, download: FILES };
   // The file that holds the answer to a question, or null when no file does.
   // (An analysis has one saved card: the profile "general", with the settings it was made with.)
   const fileOf = (path, values) => ({ "/words": "words.json", "/state": "state.json", "/catalogue": "catalogue.json",
+                                      "/surroundings": "surroundings.json",
+                                      "/profile": `profile/${encodeURIComponent(values.id || "")}.json`,
+                                      "/rows": `rows/${encodeURIComponent(values.id || "")}/${Math.floor((values.offset || 0) / 100)}.json`,
                                       "/dataset": `dataset/${encodeURIComponent(values.id || "")}.${lang}.json` })[path] || null;
 
   async function ask(path, values) {
@@ -121,26 +159,50 @@
     if (!answer.ok) throw new Error(body.problem || answer.statusText);
     return body;
   }
+  // The website's own answers (Settings, the Guide, the setup): /api/site/.
+  // Their words are the sections [site] and [registry] of the message files.
+  let SITE = { en: {}, nl: {} }, siteConfig = null;
+  const ts = (key, values) => {
+    let text = SITE[lang]?.["site." + key] ?? SITE.en?.["site." + key] ?? key;
+    for (const [name, value] of Object.entries(values || {})) text = text.replaceAll("{" + name + "}", value);
+    return text;
+  };
+  async function site(path, body) {
+    const answer = await fetch("/api/site" + path + (body ? "" : (path.includes("?") ? "&" : "?") + "language=" + lang),
+                               body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...body, language: lang }) } : undefined);
+    const told = await answer.json();
+    if (!answer.ok) throw new Error(told.problem || answer.statusText);
+    return told;
+  }
 
   // ---------------------------------------------------------------- state
-  let state = null;          // /state: collection, area, busy note, change stamp
-  let rows = [];             // /catalogue rows
+  let state = null;          // /state: collection, area, busy note, change stamp, the look, the value labels
+  let rows = [];             // /catalogue rows (datasets, and the analysis)
   let hasArea = false;
-  let sel = null;            // the chosen dataset's id
+  let mode = "data";         // the tab: "data" or "analysis"
+  let view = "map";          // the hero: "map", "table" or "overview"
+  let sel = null;            // Data: the opened dataset's id (null: none is open)
+  let ana = null;            // Analysis: the chosen analysis's id
   let details = {};          // id -> /dataset answer (in the language it was asked in)
-  let tab = "about";
-  let view = "map";
-  let filter = "all";
-  let query = "";
-  let panel = null;          // null (the dataset card), "area" or "accounts"
+  let profiles = {};         // id -> the dataset's profile, once it is ready
+  const profileWait = new Set();   // ids whose profile is being worked out
+  const shown = new Set();   // Data: the datasets whose eye is on
+  const protOff = new Set(); // protection levels whose eye is off ("strict", "network")
+  let showMore = false;      // is "N more datasets in the catalogue" open?
+  let colourMenu = false;    // is the Colour by list open?
+  let panel = null;          // null, or "area": the study area's panel in the left card
+  let sheet = null;          // the card in the middle of the screen: { name, ... } or null
   let draft = null;          // the area panel's unsaved area
   let preview = null;        // the server's answer for the draft
   let suggestions = [];
   let removedOf = null;      // the dataset whose removed features are drawn
-  const shown = new Set();   // datasets kept on the map besides the chosen one
   let lastStamp = null, lastFinished = null, watching = null;
   let jobFrom = 0, jobLines = [], showLog = false, jobActive = false;
-  const GROUP_ORDER = ["analysis", "boundary", "zones", "species", "bottlenecks", "qualities", "plans", "aerial photos"];
+  let tab = "about";         // the About sheet's tab
+  const GROUP_ORDER = ["zones", "species", "bottlenecks", "qualities", "plans", "boundary", "aerial photos"];
+  // Which column each dataset is coloured by, when someone chose another
+  // one than the catalogue's: remembered in this browser.
+  const colourChoice = remembered("nb-colour-by", {});
   // An analysis is worked out per profile (a named set of settings). The
   // page shows one profile at a time; which one is remembered in this browser.
   let profile = "general";
@@ -150,451 +212,453 @@
   const about = id => (rowOf(id)?.analysis && !FILES ? { id, profile } : { id });
   const groupWord = group => WORDS.en["group_" + group.replace(/ /g, "_")] ? t("group_" + group.replace(/ /g, "_")) : (group || t("group_other"));
   const rowOf = id => rows.find(row => row.id === id);
-  const capital = text => text ? text.charAt(0).toUpperCase() + text.slice(1) : "";
   const stateWord = state => capital(WORDS[lang]["plan_state_" + state] || state);
-  // The dataset shown first: the largest harvested one with shapes that is not a boundary.
-  const firstChoice = () => {
-    const drawable = rows.filter(row => row.state === "harvested" && ["points", "lines", "areas", "mixed"].includes(row.kind));
-    const best = drawable.filter(row => row.group !== "boundary").sort((a, b) => (b.count || 0) - (a.count || 0))[0];
-    return (best || drawable[0] || rows[0] || {}).id || null;
+  const isProtection = row => (row?.role || "").startsWith("protection");
+  const levelOf = row => (row?.role === "protection_strict" ? "strict" : "network");
+  const hasShapes = row => !!row && row.tables.length > 0 && ["points", "lines", "areas", "mixed"].includes(row.kind);
+  const harvested = row => row.state === "harvested";
+  const needsAttention = row => row.state === "failed" || !!row.needs_account || row.new_version || row.needs_area_update;
+  // The datasets of the Data tab: every catalogue row but the one the
+  // study area was first made from (it is the outline on the map, not
+  // something to look at).
+  const dataRows = () => rows.filter(row => !row.analysis);
+  const listed = () => dataRows().filter(row => !row.is_boundary);
+  // Versions of one dataset are one row: the newest one that is harvested
+  // (else the newest), unless an older one is the opened dataset.
+  const versionsOf = row => (row.versions || [row.id]).map(rowOf).filter(Boolean);
+  const faceOf = row => {
+    const versions = versionsOf(row);
+    if (versions.some(one => one.id === sel)) return rowOf(sel);
+    const there = versions.filter(harvested);
+    return (there.length ? there : versions).slice(-1)[0] || row;
   };
+  const faces = list => [...new Map(list.map(row => [faceOf(row).id, faceOf(row)])).values()];
+  // The dataset opened first: the first group of the list that has a
+  // harvested dataset with shapes (nature and green comes first), and in
+  // it the largest one. Protection only when there is nothing else.
+  const firstChoice = () => {
+    const drawable = listed().filter(row => harvested(row) && hasShapes(row));
+    const place = row => (GROUP_ORDER.indexOf(row.group) + 1 || 99);
+    const best = drawable.filter(row => !isProtection(row)).sort((a, b) => place(a) - place(b) || (b.count || 0) - (a.count || 0))[0];
+    return (best || drawable[0] || {}).id || null;
+  };
+  // The subject of the map and of the cards: the opened dataset, or the chosen analysis.
+  const subject = () => (mode === "analysis" ? ana : sel);
 
   // ---------------------------------------------------------- colours
   // The map needs real colour values, not CSS variables: they are read from
-  // the theme (viewer.css) through a hidden element, and read again when
-  // the computer switches between day and night.
+  // themes.css through a hidden element, and read again when light or
+  // dark changes.
+  //
+  // Some colours are mixed from two others (CSS color-mix). The browser
+  // hands such a colour back as "color(srgb 0.95 0.95 0.96)", which the
+  // map does not read. So every colour is rewritten as plain red, green
+  // and blue numbers before the map gets it (plain, below).
   const probe = document.createElement("span");
   probe.style.display = "none"; document.body.append(probe);
-  const colour = name => { probe.style.color = `var(${name})`; return getComputedStyle(probe).color; };
-  const number = name => { const value = parseFloat(getComputedStyle(document.documentElement).getPropertyValue(name)); return Number.isFinite(value) ? value : 0.5; };
-  const markColour = row => {
-    if (!row) return colour("--d-green");
-    if (row.analysis) return colour("--q-high");
-    const words = `${row.id} ${row.title_en}`.toLowerCase();
-    if (row.group === "species") return colour("--d-species");
-    if (/water|pond|ditch|sloot|vijver/.test(words)) return colour("--d-water");
-    if (row.group === "bottlenecks") return colour(row.id.startsWith("bgt_") ? "--d-grey" : "--d-pressure");
-    if (row.group === "qualities") return colour("--d-heat");
-    if (row.group === "plans") return colour("--d-plan");
-    if (row.group === "boundary") return colour("--d-grey");
-    return colour("--d-green");
-  };
-  // A dataset the map colours by one of its columns (the server says which:
-  // state.styles). The national green, by kind of vegetation; an analysis,
-  // by class. Each group's colour is a line of the theme (--v-forest,
-  // --q-high, ...) and its name one of the page's words (veg_forest, hq_class_high).
-  const styleOf = id => state?.styles?.[id] || null;
-  const groupColour = (style, group) => colour((style.colours || "--v-") + group);
-  const groupWordOf = (style, group) => t((style.words || "veg_") + group);
-  // The colour of a shape as MapLibre reads it: one colour, or "the colour
-  // of the group this shape's value belongs to" (MapLibre's "match").
-  function paintOf(row) {
-    const style = styleOf(row.id);
-    if (!style) return markColour(row);
-    const cases = style.groups.flatMap(group => [group.values, groupColour(style, group.id)]);
-    return ["match", ["to-string", ["get", style.column]], ...cases, colour("--v-other")];
+  const dot = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+  function plain(css) {
+    if (/^rgba?\(/.test(css)) return css;
+    const mixed = /^color\(srgb ([\d.e-]+) ([\d.e-]+) ([\d.e-]+)(?: \/ ([\d.e-]+))?\)$/.exec(css);
+    const part = v => Math.round(Math.min(1, Math.max(0, Number(v))) * 255);
+    if (mixed) return mixed[4] === undefined || Number(mixed[4]) >= 1 ? `rgb(${part(mixed[1])}, ${part(mixed[2])}, ${part(mixed[3])})` : `rgba(${part(mixed[1])}, ${part(mixed[2])}, ${part(mixed[3])}, ${Number(mixed[4])})`;
+    // Any other way of writing a colour: paint one dot with it and read the dot back.
+    dot.clearRect(0, 0, 1, 1); dot.fillStyle = "black"; dot.fillStyle = css; dot.fillRect(0, 0, 1, 1);
+    const [r, g, b, a] = dot.getImageData(0, 0, 1, 1).data;
+    return a === 255 ? `rgb(${r}, ${g}, ${b})` : `rgba(${r}, ${g}, ${b}, ${(a / 255).toFixed(3)})`;
   }
+  const colour = name => { probe.style.color = `var(${name})`; return plain(getComputedStyle(probe).color); };
+  const number = name => { const value = parseFloat(getComputedStyle(document.documentElement).getPropertyValue(name)); return Number.isFinite(value) ? value : 0.5; };
+  const hasToken = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim() !== "";
+  // How well two colours are told apart, 1 (not at all) to 21 (black on
+  // white): the same measure tests/test_colours.py uses.
+  const lightOf = css => { const [r, g, b] = (nbBasemap.parse(plain(css)) || [0.5, 0.5, 0.5]).map(v => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+  const contrast = (a, b) => { const [low, high] = [lightOf(a), lightOf(b)].sort((x, y) => x - y); return (high + 0.05) / (low + 0.05); };
+  // A pale colour disappears on the map's ground: it is drawn with a thin
+  // edge, the colour mixed halfway to the ink.
+  const isPale = css => contrast(css, colour("--map")) < 3;
+  const edgeOf = css => nbBasemap.written(nbBasemap.mixed(nbBasemap.parse(plain(css)), nbBasemap.parse(colour("--ink")), 0.5));
+  // A dataset that is not coloured by one of its columns: one colour by what it is.
+  const markToken = row => {
+    if (!row) return "--d-green";
+    if (row.analysis) return "--q-high";
+    const words = `${row.id} ${row.title_en}`.toLowerCase();
+    if (row.group === "species") return "--d-species";
+    if (/water|pond|ditch|sloot|vijver/.test(words)) return "--d-water";
+    if (row.group === "bottlenecks") return row.id.startsWith("bgt_") ? "--d-grey" : "--d-pressure";
+    if (row.group === "qualities") return "--d-heat";
+    if (row.group === "plans") return "--d-plan";
+    if (row.group === "boundary") return "--d-grey";
+    return "--d-green";
+  };
+  const markColour = row => colour(markToken(row));
+  // An analysis is coloured by its classes (the server says how:
+  // state.styles). Each class's colour is a line of the theme (--q-high)
+  // and its name one of the page's words (hq_class_high).
+  const styleOf = id => state?.styles?.[id] || null;
+  const tokenOf = (style, group) => (style.colours || "--v-") + group;
+  const groupColour = (style, group) => colour(tokenOf(style, group));
+  const groupWordOf = (style, group) => t((style.words || "veg_") + group);
 
-  // ------------------------------------------------------------- the bar
+  // ------------------------------------------------ a dataset in its own terms
+  // The problem this solves: a dataset must explain itself in the source's
+  // own words, not in groups the app made up. Three things come together:
+  //
+  //   the profile     /profile: per column that can colour the dataset, how
+  //                   much there is of each value inside the study area
+  //   the column      the one the catalogue names (colour_by), or the app's
+  //                   guess, or what someone picked under "Colour by"
+  //   the labels      state.labels (value_labels.csv): a value's English and
+  //                   Dutch name and its colour. A value without a colour
+  //                   gets one of eight shared colours, the ninth and on
+  //                   are "other".
+  const EMPTY_VALUE = "";
+  const profileOf = id => profiles[id] || null;
+  const colourColumn = id => {
+    const p = profileOf(id); if (!p || !p.has_shapes) return null;
+    const picked = colourChoice[id];
+    if (picked === "-") return null;                 // "one colour" was chosen
+    if (picked && (p.colour_columns.includes(picked) || p.number_columns.includes(picked))) return picked;
+    return p.colour_by || null;
+  };
+  const isNumberColumn = (id, column) => !!profileOf(id)?.numbers?.[column] && !profileOf(id)?.columns?.[column];
+  const valuesOf = (id, column) => profileOf(id)?.columns?.[column] || null;
+  const labelsOf = (id, column) => state?.labels?.[id]?.[column] || {};
+  function valueColour(id, column, value) {
+    if (value === EMPTY_VALUE || value === null) return colour("--c-empty");
+    const given = labelsOf(id, column)[value]?.colour;
+    if (given) return plain(given);
+    const without = (valuesOf(id, column)?.values || []).map(one => one.value).filter(one => !labelsOf(id, column)[one]?.colour);
+    const place = without.indexOf(value);
+    return colour(place >= 0 && place < 8 ? `--c-${place + 1}` : "--c-other");
+  }
+  // A value as the page shows it: the source's own word with a capital,
+  // and its translation when that is another word.
+  function valueWords(id, column, value) {
+    if (value === EMPTY_VALUE || value === null) return { own: t("value_empty"), tr: "" };
+    const label = labelsOf(id, column)[value] || {};
+    const own = capital(String(value)), tr = label[lang] || "";
+    return { own, tr: tr && tr.toLowerCase() !== own.toLowerCase() ? tr : "" };
+  }
+  // The name of a value where there is room for one word only (a chart):
+  // the translation when there is one, else the source's word.
+  const valueName = (id, column, value) => { const words = valueWords(id, column, value); return words.tr ? capital(words.tr) : words.own; };
+  // A column's name: the collection's own label for it, else the column's name without underscores.
+  const columnLabel = (id, column) => {
+    const found = (details[id]?.columns || []).find(one => one.column_name === column);
+    return (found && (found["label_" + lang] || found.label_en)) || String(column).replace(/_/g, " ");
+  };
+  // Amounts: hectares, kilometres or a count; whole numbers from 1 up, one decimal below.
+  const fmtAmount = (value, unit) => {
+    const number = value >= 1 ? fmt(Math.round(value)) : value >= 0.05 ? fmt(Math.round(value * 10) / 10) : value > 0 ? "<" + fmt(0.1) : "0";
+    return unit === "count" ? fmt(Math.round(value)) : `${number} ${unit}`;
+  };
+  // A size in a table, where rows are compared: one decimal up to a thousand.
+  const fmtExact = value => (value >= 1000 ? fmt(Math.round(value)) : value >= 0.05 ? Number(value).toLocaleString(lang === "nl" ? "nl-NL" : "en-GB", { minimumFractionDigits: 1, maximumFractionDigits: 1 }) : value > 0 ? "<" + fmt(0.1) : "0");
+  // The size of one piece, said in the unit that fits it: 88 m², 1.4 ha, 320 m, 2.1 km.
+  const fmtSize = (size, kind) => {
+    const one = value => fmt(value >= 100 ? Math.round(value) : Math.round(value * 10) / 10);
+    if (kind === "lines") return size >= 1000 ? `${one(size / 1000)} km` : `${fmt(Math.round(size))} m`;
+    return size >= 10000 ? `${one(size / 10000)} ha` : `${fmt(Math.round(size))} m²`;
+  };
+  const SIZE_CLASSES = { areas: ["<10 m²", "10–100 m²", "100 m²–0.1 ha", "0.1–1 ha", "1–10 ha", ">10 ha"],
+                         lines: ["<10 m", "10–100 m", "100 m–1 km", "1–10 km", ">10 km"] };
+  // A dataset's profile is asked for once; while the server works it out
+  // the card says so, and the page asks again a little later.
+  async function loadProfile(id) {
+    const row = rowOf(id);
+    if (!row || row.analysis || !hasShapes(row) || profiles[id] || profileWait.has(id)) return;
+    profileWait.add(id);
+    const again = async () => {
+      let told;
+      try { told = await ask("/profile", { id }); } catch (error) { told = { failed: error.message }; }
+      if (told.working) { setTimeout(again, 900); return; }
+      profileWait.delete(id);
+      if (!told.failed) { profiles[id] = told; document.body.dataset.profiles = Object.keys(profiles).join(" "); }
+      else profiles[id] = { id, has_shapes: false, failed: told.failed, colour_columns: [], number_columns: [], columns: {}, numbers: {}, charts: [], figures: [], things: [] };
+      renderLeft(); renderHero();
+      if (mapReady && onMap().includes(id)) drawDatasets();
+    };
+    again();
+  }
+  function loadProfiles() { for (const row of listed()) if (harvested(row)) loadProfile(row.id); }
+
+  // --------------------------------------------------------- the top cards
+  function attentionList() {
+    return listed().filter(needsAttention).map(row => ({
+      row, fix: row.needs_account ? "fill" : row.state === "failed" ? "retry" : "update",
+      why: row.needs_account ? t("att_account") : row.state === "failed" ? t("att_failed") : row.new_version ? t("att_new") : t("att_area") }));
+  }
   function renderBar() {
     document.documentElement.lang = lang;
-    document.title = t("page_title");
+    document.title = (state?.collection?.name ? state.collection.name + " · " : "") + "naturebase";
+    const has = !!state?.collection;
+    document.body.classList.toggle("nocollection", !has);
+    document.body.dataset.mode = mode; document.body.dataset.view = view;
     $("collection").textContent = state?.collection?.name || "";
-    const area = state?.area, hasParts = area && area.parts && area.parts.length;
-    const km = fmt((area?.buffer_metres || 0) / 1000);
-    // In the app the study area is a button: it opens the area panel.
-    // Published it cannot be changed, so it is a small line of text.
-    $("areachip").hidden = !CAN.change;
-    $("areatext").textContent = hasParts ? areaName() + `  +${km} km` : t("choose_area");
-    $("arealine").hidden = CAN.change || !hasParts;
-    $("arealine").textContent = !hasParts ? "" : area.buffer_metres > 0 ? t("area_line", { area: areaName(), km }) : areaName();
-    $("v-map").textContent = t("map"); $("v-table").textContent = t("table");
-    $("v-map").setAttribute("aria-pressed", view === "map"); $("v-table").setAttribute("aria-pressed", view === "table");
-    $("b-check").textContent = t("check");
-    const waiting = rows.filter(row => row.new_version || row.needs_area_update).length;
-    $("b-update").innerHTML = esc(t("update_changed")) + (waiting ? `<span class="count">${waiting}</span>` : "");
-    $("b-share").textContent = t("share");
-    const missing = rows.some(row => row.needs_account);
-    $("b-accounts").innerHTML = esc(t("accounts")) + (missing ? '<span class="alert" aria-hidden="true"></span>' : "");
-    // The globe: its list names every language in that language.
+    $("t-data").textContent = t("tab_data"); $("t-analysis").textContent = t("tab_analysis");
+    $("t-data").setAttribute("aria-selected", mode === "data"); $("t-analysis").setAttribute("aria-selected", mode === "analysis");
+    $("t-analysis").hidden = !rows.some(row => row.analysis);
+    // The view switch: in the Analysis tab only Map is offered in this version.
+    for (const [id, name] of [["v-map", "map"], ["v-table", "table"], ["v-overview", "overview"]]) {
+      $(id).textContent = t(name === "map" ? "map" : name === "table" ? "table" : "overview");
+      $(id).setAttribute("aria-pressed", view === name);
+      $(id).hidden = mode === "analysis" && name !== "map";
+    }
+    $("q").placeholder = t("search_all");
+    $("q").setAttribute("aria-label", t("search_all"));
+    // "N need attention": only in the Data tab of the app, and only when something does.
+    const waiting = CAN.change && mode === "data" ? attentionList() : [];
+    $("b-attention").hidden = !waiting.length;
+    $("attention-text").textContent = waiting.length === 1 ? t("attention_one") : t("attention_n", { count: fmt(waiting.length) });
+    $("b-collection").hidden = !CAN.change;
+    $("collection-word").textContent = t("collection_menu");
     $("b-lang").title = t("language"); $("b-lang").setAttribute("aria-label", t("language"));
     $("langlist").innerHTML = LANGUAGES.map(([code, name]) =>
       `<button type="button" role="menuitemradio" id="l-${code}" data-lang="${code}" lang="${code}" aria-checked="${lang === code}">${esc(name)}</button>`).join("");
     // The sun shows while the page is dark (a click makes it light), the moon while it is light.
     const switchTo = t(theme() === "dark" ? "theme_to_light" : "theme_to_dark");
     $("b-theme").title = switchTo; $("b-theme").setAttribute("aria-label", switchTo);
-    $("q").placeholder = t("search");
-    $("classic").textContent = t("classic");
-    // Only what the source can do is shown.
-    for (const id of ["b-check", "b-update", "b-share", "b-accounts"]) $(id).hidden = !CAN.change;
-    $("classic").hidden = !CAN.classic;
-    // A published page says how it fits someone's work, and how to use the app itself.
-    $("b-fit").hidden = !FILES; $("b-fit").textContent = t("fit_button");
-    $("b-setup").hidden = !FILES; $("b-setup").textContent = t("setup_button");
-    $("filters").hidden = !CAN.change;
-    $("intro").hidden = !FILES; $("intro").textContent = FILES ? t("files_intro") : "";
-    $("published").textContent = FILES && state?.published ? t("published_on", { date: state.published }) : "";
+    $("b-help").title = t("help"); $("b-help").setAttribute("aria-label", t("help"));
+    $("z-in").title = t("zoom_in"); $("z-in").setAttribute("aria-label", t("zoom_in"));
+    $("z-out").title = t("zoom_out"); $("z-out").setAttribute("aria-label", t("zoom_out"));
     $("update-button").textContent = t("update_available");
-    const all = CAN.download && state?.download_all;
-    $("b-download").hidden = !all;
-    if (all) { $("b-download").href = all.file; $("b-download").textContent = `${t("download_all")} (${bytes(all.bytes)})`; }
-    $("app").classList.toggle("tableview", view !== "map");
+    // The hero: Map shows the map itself; Table and Overview a card over it, the map blurred behind.
+    const over = has && view !== "map";
+    $("hero").hidden = !over; $("veil").hidden = !over;
+    $("zoom").hidden = over; $("attribution").hidden = over;
+    if (over) { $("mapnote").hidden = true; $("basenote").hidden = true; }
   }
-
-  // ------------------------------------------------------- the catalogue
-  const attention = row => row.state === "failed" || row.state === "supply_yourself" || row.needs_account || row.needs_area_update;
-  function visible(row) {
-    if (query && !(row.search + " " + row.title_en.toLowerCase() + " " + row.title_nl.toLowerCase()).includes(query)) return false;
-    if (filter === "new") return row.new_version;
-    if (filter === "attention") return attention(row);
-    if (filter === "relevant") return row.relevant && row.shareable;
-    return true;
+  // The Collection menu: everything that belongs to the whole collection, not to one dataset.
+  function renderCollectionMenu() {
+    const changed = rows.filter(row => row.new_version || row.needs_area_update).length;
+    const missing = rows.some(row => row.needs_account);
+    const item = (action, label, extra = "") => `<button type="button" role="menuitem" data-do="${action}">${esc(label)}${extra}</button>`;
+    $("collist").innerHTML = [
+      item("update-changed", t("update_changed"), changed ? ` <span class="flag">${fmt(changed)}</span>` : ""),
+      item("check-all", t("check")), '<div class="sep"></div>',
+      item("open-area", t("menu_area")),
+      item("open-accounts", t("accounts"), missing ? ' <i class="dot attention"></i>' : ""),
+      item("open-look", t("menu_look")), '<div class="sep"></div>',
+      item("open-publish", t("menu_publish")), item("open-share", t("share")), '<div class="sep"></div>',
+      item("open-settings", t("menu_settings")), item("open-collection", t("menu_collection"))].join("");
   }
-  function flagOf(row, withCount = true) {
-    if (row.needs_account) return `<span class="flag bad">${esc(t("flag_account"))}</span>`;
-    if (row.needs_area_update) return `<span class="flag warn">${esc(t("flag_area"))}</span>`;
-    if (row.new_version) return `<span class="flag">${esc(t("flag_new"))}</span>`;
-    const count = row.count_inside ?? row.count;   // published: what lies inside the area itself
-    if (withCount && count !== null && count !== undefined) return `<span class="soft small num">${row.count_kind === "estimated" ? "~" : ""}${fmt(count)}</span>`;
-    return "";
+  function renderAttention() {
+    const label = { fill: t("fix_fill"), update: t("fix_update"), retry: t("fix_retry") };
+    $("attlist").innerHTML = `<div class="head label">${esc(t("attention_title"))}</div>` + attentionList().map(({ row, fix, why }) =>
+      `<div class="line" data-att="${esc(row.id)}"><span class="what"><b>${esc(title(row))}</b><small>${esc(why)}</small></span><button type="button" data-fix="${fix}" data-fix-id="${esc(row.id)}">${esc(label[fix])}</button></div>`).join("");
   }
-  function groups(list) {
-    const found = [...new Set(list.map(row => row.group))];
-    return found.sort((a, b) => (GROUP_ORDER.indexOf(a) + 1 || 99) - (GROUP_ORDER.indexOf(b) + 1 || 99));
+  // Search: the datasets by their names and keywords, and places by name
+  // (PDOK's place search; when it cannot be reached, only the datasets).
+  let placeTimer = null, places = [], placeAsk = 0;
+  function renderFound() {
+    const text = $("q").value.trim().toLowerCase();
+    if (text.length < 2) { $("found").hidden = true; return; }
+    const sets = faces(listed().filter(row => (row.search + " " + title(row).toLowerCase()).includes(text))).slice(0, 6);
+    const lines = [];
+    if (sets.length) lines.push(`<div class="head label">${esc(t("found_data"))}</div>` + sets.map(row => `<button type="button" data-found="${esc(row.id)}"><i class="dot ${dotOf(row)}"></i>${esc(title(row))}</button>`).join(""));
+    if (places.length) lines.push(`<div class="head label">${esc(t("found_places"))}</div>` + places.map((place, i) => `<button type="button" data-place="${i}">${esc(place.name)}</button>`).join(""));
+    $("found").innerHTML = lines.join("") || `<div class="head soft">${esc(t("found_nothing"))}</div>`;
+    $("found").hidden = false;
   }
-  function renderCatalogue() {
-    $("filters").innerHTML = [["all", t("all")], ["new", t("filter_new")], ["attention", t("filter_attention")], ["relevant", t("filter_relevant")]]
-      .map(([key, label]) => `<button type="button" data-filter="${key}" aria-pressed="${filter === key}">${esc(label)}</button>`).join("");
-    const list = rows.filter(visible);
-    $("list").innerHTML = groups(list).map(group => `<div class="group">${esc(groupWord(group))}</div>` + list.filter(row => row.group === group).map(row => `
-      <div class="row ${row.id === sel && !panel ? "sel" : ""} ${["not_chosen", "not_for_area"].includes(row.state) ? "off" : ""}" data-id="${esc(row.id)}">
-        ${row.can_tick ? `<input type="checkbox" data-tick="${esc(row.id)}" ${row.ticked ? "checked" : ""} title="${esc(t("tick_label"))}" aria-label="${esc(t("tick_label"))}: ${esc(title(row))}">` : "<span></span>"}
-        <span class="t"><span class="dot ${esc(row.state)}"></span>${esc(title(row))}<small>${esc(title(row, other()))}</small></span>${flagOf(row)}</div>`).join("")).join("");
-  }
-
-  // ------------------------------------------------------------- the map
-  let map = null, mapReady = false, popup = null;
-  const EMPTY = { type: "FeatureCollection", features: [] };
-  const drawn = new Map();       // dataset id -> its sources and layers on the map
-  // The first view is the area itself; the buffer around it is context.
-  const outlineBox = () => {
-    const outlines = state?.area?.outlines || {};
-    return (outlines.core && boxOf(outlines.core)) || (outlines.with_buffer ? boxOf(outlines.with_buffer) : null);
-  };
-  // The area's name in a sentence: its parts' names, without their codes ("Assen (GM0106)" -> "Assen").
-  const areaName = () => (state?.area?.parts || []).map(part => part.name || String(part.label || "").replace(/\s*\([A-Z]{2}\d+\)$/, "")).filter(Boolean).join(" + ");
-  // A shape, or a piece of one, lies inside the area (nb_inside 1) or in
-  // the buffer around it (0). Inside is drawn in full colour, the buffer
-  // faded, so the area stays the subject. No mark counts as inside.
-  const INSIDE = ["==", ["coalesce", ["get", "nb_inside"], 1], 1];
-  const faded = (inside, outside) => ["case", INSIDE, inside, outside];
-  function boxOf(collection) {
-    let west = 180, south = 90, east = -180, north = -90;
-    const walk = c => { if (typeof c[0] === "number") { west = Math.min(west, c[0]); east = Math.max(east, c[0]); south = Math.min(south, c[1]); north = Math.max(north, c[1]); } else c.forEach(walk); };
-    for (const feature of collection.features || []) if (feature.geometry) walk(feature.geometry.coordinates);
-    return west <= east ? [[west, south], [east, north]] : null;
-  }
-  function startMap() {
-    if (map || typeof maplibregl === "undefined") return;
-    // A published dataset is one tile file; this teaches the map to read it.
-    if (FILES && typeof pmtiles !== "undefined") maplibregl.addProtocol("pmtiles", new pmtiles.Protocol().tile);
-    map = new maplibregl.Map({
-      container: "map", attributionControl: { compact: true }, center: [6.56, 52.99], zoom: 10,
-      style: { version: 8, sources: { base: { type: "raster", tiles: [state.basemap], tileSize: 256, attribution: state.basemap_attribution } },
-               layers: [{ id: "paper", type: "background", paint: { "background-color": colour("--map") } },
-                        // The street map is context: greyed, pale, and at night dimmed
-                        // (raster-brightness-max brings its white down), so it does not glare.
-                        { id: "base", type: "raster", source: "base", paint: { "raster-saturation": -0.75, "raster-opacity": number("--map-pale"), "raster-brightness-max": number("--map-bright") } }] } });
-    map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
-    map.on("load", () => {
-      // The study area: a soft mist over the buffer, a lighter field inside, a crisp outline.
-      map.addSource("area-buffer", { type: "geojson", data: EMPTY });
-      map.addSource("area-core", { type: "geojson", data: EMPTY });
-      map.addSource("draft", { type: "geojson", data: EMPTY });
-      map.addSource("removed", { type: "geojson", data: EMPTY });
-      map.addLayer({ id: "mist", type: "fill", source: "area-buffer", paint: { "fill-color": colour("--mist"), "fill-opacity": 0.28 } });
-      map.addLayer({ id: "mist-edge", type: "line", source: "area-buffer", paint: { "line-color": colour("--mist"), "line-width": 26, "line-blur": 24, "line-opacity": 0.55 } });
-      map.addLayer({ id: "field", type: "fill", source: "area-core", paint: { "fill-color": colour("--map"), "fill-opacity": 0.45 } });
-      map.addLayer({ id: "outline", type: "line", source: "area-core", paint: { "line-color": colour("--ink"), "line-width": 1.8 } });
-      map.addLayer({ id: "draft-ring", type: "fill", source: "draft", filter: ["==", ["get", "part"], "buffer"], paint: { "fill-color": colour("--accent"), "fill-opacity": 0.16 } });
-      map.addLayer({ id: "draft-line", type: "line", source: "draft", filter: ["==", ["get", "part"], "outline"], paint: { "line-color": colour("--accent"), "line-width": 2.2, "line-dasharray": [2, 1.5] } });
-      map.addLayer({ id: "removed-area", type: "line", source: "removed", filter: ["!=", ["geometry-type"], "Point"], paint: { "line-color": colour("--bad"), "line-width": 1.4, "line-dasharray": [1, 1] } });
-      map.addLayer({ id: "removed-point", type: "circle", source: "removed", filter: ["==", ["geometry-type"], "Point"], paint: { "circle-radius": 3.5, "circle-color": colour("--raised"), "circle-stroke-color": colour("--bad"), "circle-stroke-width": 1.6 } });
-      // The row picked in the Rows table, drawn over everything else.
-      map.addSource("picked", { type: "geojson", data: EMPTY });
-      map.addLayer({ id: "picked-fill", type: "fill", source: "picked", filter: ["==", ["geometry-type"], "Polygon"], paint: { "fill-color": colour("--accent"), "fill-opacity": 0.25 } });
-      map.addLayer({ id: "picked-line", type: "line", source: "picked", filter: ["!=", ["geometry-type"], "Point"], paint: { "line-color": colour("--accent"), "line-width": 3 } });
-      map.addLayer({ id: "picked-point", type: "circle", source: "picked", filter: ["==", ["geometry-type"], "Point"], paint: { "circle-radius": 9, "circle-color": "rgba(0,0,0,0)", "circle-stroke-color": colour("--accent"), "circle-stroke-width": 3 } });
-      mapReady = true;
-      $("map").dataset.dimmed = map.getPaintProperty("base", "raster-brightness-max");   // a mark for tests
-      drawArea(true);
-      drawDatasets();
-    });
-    map.on("moveend", () => { fetchShapes(); rowsFollowMap(); });
-    map.on("error", () => { /* a tile or picture that did not come: the map draws what it has */ });
-  }
-  function recolour() {
-    if (!mapReady) return;
-    map.setPaintProperty("paper", "background-color", colour("--map"));
-    map.setPaintProperty("base", "raster-opacity", number("--map-pale"));
-    map.setPaintProperty("base", "raster-brightness-max", number("--map-bright"));
-    $("map").dataset.dimmed = map.getPaintProperty("base", "raster-brightness-max");
-    map.setPaintProperty("mist", "fill-color", colour("--mist"));
-    map.setPaintProperty("mist-edge", "line-color", colour("--mist"));
-    map.setPaintProperty("field", "fill-color", colour("--map"));
-    map.setPaintProperty("outline", "line-color", colour("--ink"));
-    for (const id of ["removed-area"]) map.setPaintProperty(id, "line-color", colour("--bad"));
-    map.setPaintProperty("picked-fill", "fill-color", colour("--accent"));
-    map.setPaintProperty("picked-line", "line-color", colour("--accent"));
-    map.setPaintProperty("picked-point", "circle-stroke-color", colour("--accent"));
-    for (const [id] of drawn) removeDataset(id);
-    drawDatasets();
-  }
-  function drawArea(fit) {
-    if (!mapReady) return;
-    const outlines = state?.area?.outlines || {};
-    map.getSource("area-buffer").setData(outlines.with_buffer || EMPTY);
-    map.getSource("area-core").setData(outlines.core || EMPTY);
-    const box = outlineBox();
-    if (fit && box) map.fitBounds(box, { padding: 30, duration: 0 });
-  }
-  function drawDraft() {
-    if (!mapReady) return;
-    map.getSource("draft").setData(preview?.shapes || EMPTY);
-    if (preview?.shapes) { const box = boxOf(preview.shapes); if (box) map.fitBounds(box, { padding: 30, duration: 300 }); }
-  }
-  function onMap() { return [...new Set([sel, ...shown])].filter(id => id && rowOf(id)); }
-  function removeDataset(id) {
-    const kept = drawn.get(id); if (!kept) return;
-    for (const layer of kept.layers) if (map.getLayer(layer)) map.removeLayer(layer);
-    if (map.getSource(kept.source)) map.removeSource(kept.source);
-    if (kept.raster && map.getSource(kept.raster)) map.removeSource(kept.raster);
-    drawn.delete(id);
-  }
-  function drawDatasets() {
-    if (!mapReady) return;
-    const wanted = onMap();
-    for (const id of [...drawn.keys()]) if (!wanted.includes(id)) removeDataset(id);
-    for (const id of wanted) {
-      if (drawn.has(id)) continue;
-      const row = rowOf(id), paint = paintOf(row), source = `ds-${id}`;
-      if (row.kind === "view") {
-        // A map service is shown as a picture layer under the data (its tiles pass through naturebase's server).
-        const layers = (details[id]?.layers) || [];
-        if (!layers.length) { drawn.set(id, { source, layers: [] }); continue; }
-        const tiles = layers[layers.length - 1].tiles;
-        map.addSource(source, { type: "raster", tiles: [tiles.startsWith("/") ? location.origin + tiles : tiles], tileSize: 256 });
-        map.addLayer({ id: `${source}-photo`, type: "raster", source }, "mist");
-        drawn.set(id, { source, layers: [`${source}-photo`] });
-        continue;
-      }
-      // The app sends the shapes in view as GeoJSON; published, the map
-      // reads them from the dataset's tile file (its one layer is "data").
-      const from = FILES ? { source, "source-layer": "data" } : { source };
-      if (FILES) { if (!row.tiles) { drawn.set(id, { source, layers: [] }); continue; }
-                   map.addSource(source, { type: "vector", url: "pmtiles://" + new URL(row.tiles, document.baseURI).href }); }
-      else map.addSource(source, { type: "geojson", data: EMPTY });
-      const layers = [`${source}-fill`, `${source}-edge`, `${source}-line`, `${source}-point`];
-      // An analysis is the subject of its map: drawn more solid than a dataset.
-      const fill = row.analysis ? 0.82 : row.group === "plans" ? 0.12 : 0.38;
-      // Drawn under the area's outline, so the border stays a crisp line.
-      map.addLayer({ id: layers[0], type: "fill", ...from, filter: ["==", ["geometry-type"], "Polygon"], paint: { "fill-color": paint, "fill-opacity": faded(fill, fill * 0.4) } }, "outline");
-      map.addLayer({ id: layers[1], type: "line", ...from, filter: ["==", ["geometry-type"], "Polygon"], paint: { "line-color": paint, "line-width": faded(1, 0.5), "line-opacity": faded(1, 0.25) } }, "outline");
-      map.addLayer({ id: layers[2], type: "line", ...from, filter: ["==", ["geometry-type"], "LineString"], paint: { "line-color": paint, "line-width": faded(2, 1.2), "line-opacity": faded(1, 0.4) } }, "outline");
-      map.addLayer({ id: layers[3], type: "circle", ...from, filter: ["==", ["geometry-type"], "Point"], paint: { "circle-color": paint, "circle-radius": faded(4.2, 3), "circle-opacity": faded(1, 0.45), "circle-stroke-color": colour("--raised"), "circle-stroke-width": 1, "circle-stroke-opacity": faded(1, 0.4) } }, "outline");
-      for (const layer of layers) {
-        map.on("click", layer, event => showFeature(id, event));
-        map.on("mouseenter", layer, () => { map.getCanvas().style.cursor = "pointer"; });
-        map.on("mouseleave", layer, () => { map.getCanvas().style.cursor = ""; });
-      }
-      drawn.set(id, { source, layers });
-    }
-    fetchShapes();
-    renderLegend();
-  }
-  let shapeAsk = 0, cutCount = 0;
-  async function fetchShapes() {
-    if (!mapReady || FILES) return;      // published: the map fetches its own tiles
-    const asked = ++shapeAsk, bounds = map.getBounds();
-    const box = [bounds.getWest(), bounds.getSouth(), bounds.getEast(), bounds.getNorth()].map(v => v.toFixed(5)).join(",");
-    let cut = false;
-    for (const id of onMap()) {
-      const row = rowOf(id);
-      if (!row || !row.tables.length || ["raster", "view", "table", ""].includes(row.kind)) continue;
+  function findEverything() {
+    renderFound();
+    clearTimeout(placeTimer);
+    const text = $("q").value.trim();
+    if (text.length < 3) { places = []; return; }
+    placeTimer = setTimeout(async () => {
+      const asked = ++placeAsk;
       try {
-        const found = await ask("/shapes", { ...about(id), box });
-        if (asked !== shapeAsk) return;
-        if (map.getSource(`ds-${id}`)) map.getSource(`ds-${id}`).setData(found);
-        cut = cut || found.cut;
-      } catch (error) { /* the legend says what cannot be drawn */ }
-    }
-    cutCount = cut ? 5000 : 0;
-    $("mapnote").hidden = !cut;
-    $("mapnote").textContent = cut ? t("map_cut", { count: fmt(5000) }) : "";
-  }
-  function renderLegend() {
-    const lines = [`<div><span class="sw ring"></span><span>${esc(t("legend_area"))}, ${esc(t("legend_buffer")).toLowerCase()}</span></div>`];
-    if (state?.area?.outlines?.core && state.area.buffer_metres > 0)
-      lines.push(`<div><span class="sw fade"></span><span>${esc(areaName() ? t("legend_faded", { area: areaName() }) : t("legend_faded_plain"))}</span></div>`);
-    for (const id of onMap()) {
-      const row = rowOf(id); let note = "";
-      if (row.analysis && !hasResult(row)) note = t("hq_map_not_run");
-      else if (!row.tables.length && !row.bytes && row.kind !== "view") note = t("map_not_loaded");
-      else if (row.kind === "table") note = t("map_table");
-      else if (row.kind === "raster") note = t("map_raster", { file: (row.explanation_en.match(/data\/\S+\.tif/) || ["data/clean/rasters"])[0] });
-      else if (row.kind === "view") note = t("map_view");
-      // A dataset coloured by kind: its swatch shows every kind's colour, and the kinds are named under it.
-      const style = note ? null : styleOf(id);
-      const swatch = style ? `linear-gradient(90deg, ${style.groups.map((group, i) => `${groupColour(style, group.id)} ${i * 100 / style.groups.length}% ${(i + 1) * 100 / style.groups.length}%`).join(", ")})` : markColour(row);
-      // An analysis in the app: which profile's result is drawn.
-      const which = row.analysis && !FILES && !note ? ` <span class="soft small">(${esc(t("hq_map_profile", { profile: details[id]?.profile_title || profile }))})</span>` : "";
-      lines.push(`<div><span class="sw" style="background:${swatch}"></span><span>${esc(title(row))}${which}${note ? `<br><span class="soft small">${esc(note)}</span>` : ""}</span></div>`);
-      if (style) lines.push(`<div class="kinds" data-kinds="${esc(id)}">${style.groups.map(group => `<span><i style="background:${groupColour(style, group.id)}"></i>${esc(groupWordOf(style, group.id))}</span>`).join("")}</div>`);
-    }
-    if (removedOf) lines.push(`<div><span class="sw" style="background:${colour("--bad")}"></span><span>${esc(t("legend_removed"))}: ${esc(title(rowOf(removedOf) || { id: removedOf }))}</span></div>`);
-    $("legend").innerHTML = lines.join("");
-  }
-  function showFeature(id, event) {
-    const feature = event.features && event.features[0]; if (!feature) return;
-    const labels = Object.fromEntries((details[id]?.columns || []).map(c => [c.column_name, c[`label_${lang}`] || c.label_en || c.column_name]));
-    const analysis = rowOf(id)?.analysis;
-    // An analysis: the class and its reasons in words come first, the numbers behind them under it.
-    const said = feature.properties || {};
-    const why = analysis && said.class ? `<p class="why"><b>${esc(t("hq_class_" + said.class))}</b>: ${esc(said["reasons_" + lang] || said.reasons_en || "")}</p>` : "";
-    const yesNo = value => (value === true || value === "true" ? t("hq_yes") : value === false || value === "false" ? t("hq_no") : String(value).slice(0, 200));
-    const cells = Object.entries(said).filter(([k, v]) => v !== null && v !== "" && k !== "nb_inside" && k !== "mvt_id" && !(analysis && (k.startsWith("reasons_") || k === "class")))
-      .map(([k, v]) => `<tr><td class="soft">${esc(labels[k] || k)}</td><td>${esc(analysis ? yesNo(v) : String(v).slice(0, 200))}</td></tr>`).join("");
-    // The column that numbers a dataset's rows; an analysis numbers its green areas.
-    const key = analysis ? "patch_id" : "feature_id";
-    const fid = said[key];
-    // The pop-up never grows taller than half the map, so MapLibre can
-    // always place it above or below the click without cutting it off.
-    const box = map.getContainer();
-    box.style.setProperty("--popup-room", Math.max(140, Math.floor(box.clientHeight / 2) - 34) + "px");
-    if (popup) popup.remove();
-    popup = new maplibregl.Popup({ maxWidth: Math.max(220, Math.min(380, box.clientWidth - 40)) + "px" }).setLngLat(event.lngLat)
-      .setHTML(`<div class="pophead"><b>${esc(title(rowOf(id)))}</b>${CAN.rows && fid !== undefined && fid !== null ? `<button type="button" data-feature-rows="${esc(fid)}" data-feature-of="${esc(id)}">${esc(t("popup_in_rows"))}</button>` : ""}</div>${why}<table>${cells}</table>`).addTo(map);
-    // A feature that is on the Rows table's page: mark its row there too.
-    if (fid !== undefined && rowsPage && rowsPage.id === id && rowsPage.columns) {
-      const at = rowsPage.columns.indexOf(key);
-      const found = at < 0 ? -1 : rowsPage.rows.findIndex(r => String(r[at]) === String(fid));
-      if (found >= 0) { picked = found; paintRows(); showPicked(rowsPage.shapes[found], false); }
-    }
-  }
-  async function toggleRemoved(id) {
-    if (!mapReady) return;
-    if (removedOf === id) { removedOf = null; map.getSource("removed").setData(EMPTY); }
-    else {
-      removedOf = id;
-      let found = EMPTY;
-      try { found = await ask("/removed", { id }); map.getSource("removed").setData(found); } catch (error) { removedOf = null; }
-      // Show the study area and every removed feature together.
-      const boxes = [outlineBox(), boxOf(found)].filter(Boolean);
-      if (boxes.length) map.fitBounds([[Math.min(...boxes.map(b => b[0][0])), Math.min(...boxes.map(b => b[0][1]))],
-                                       [Math.max(...boxes.map(b => b[1][0])), Math.max(...boxes.map(b => b[1][1]))]], { padding: 30, duration: 300 });
-    }
-    renderLegend(); renderCard();
+        const answer = await fetch("https://api.pdok.nl/bzk/locatieserver/search/v3_1/free?rows=5&fl=weergavenaam,centroide_ll,type&fq=type:(woonplaats OR gemeente OR weg OR wijk OR buurt)&q=" + encodeURIComponent(text));
+        const found = (await answer.json()).response?.docs || [];
+        if (asked !== placeAsk) return;
+        places = found.map(one => { const at = /POINT\(([\d.-]+) ([\d.-]+)\)/.exec(one.centroide_ll || ""); return at ? { name: one.weergavenaam, kind: one.type, at: [Number(at[1]), Number(at[2])] } : null; }).filter(Boolean);
+      } catch (error) { places = []; }
+      renderFound();
+    }, 300);
   }
 
-  // ------------------------------------------------------------ the card
-  function renderCard() {
-    if (!state?.collection) return;
-    if (panel === "area") return renderArea();
-    if (panel === "accounts") return renderAccounts();
-    if (!hasArea && !sel) {
-      $("card").innerHTML = `<h2>${esc(t("area_title"))}</h2><p class="soft">${esc(t("no_area"))}</p><button type="button" class="main" data-do="open-area">${esc(t("choose_area"))}</button>`;
-      return;
-    }
-    const row = rowOf(sel);
-    if (!row) { $("card").innerHTML = ""; return; }
-    const detail = details[sel];
-    if (row.analysis) return renderAnalysis(row, detail);
-    // Published: no Rows, Read more or History, and Cleaning only when there are numbers.
-    const tabs = ["about", "columns", "cleaning", "rows", "docs", "history"]
-      .filter(key => CAN[key] !== false && (key !== "cleaning" || CAN.change || !detail || detail.audit));
-    if (!tabs.includes(tab)) tab = "about";
-    let body = `<p class="soft">${esc(t("loading"))}</p>`;
-    if (detail) body = ({ about: aboutTab, columns: columnsTab, cleaning: cleaningTab, rows: rowsTab, docs: docsTab, history: historyTab })[tab](row, detail);
-    $("card").innerHTML = `<h2>${esc(title(row))}</h2><p class="other">${esc(title(row, other()))}</p>
-      <div class="tabs" role="tablist">${tabs.map(key => `<button type="button" role="tab" data-tab="${key}" aria-selected="${tab === key}">${esc(t(key))}</button>`).join("")}</div>${body}`;
+  // ------------------------------------------------------- the left card
+  const dotOf = row => (row.state === "failed" ? "failed" : needsAttention(row) ? "attention" : row.state);
+  // What stands at the end of a dataset's row: how much lies inside the
+  // study area (protection: inside the frame), or why there is nothing yet.
+  function countOf(row) {
+    if (row.needs_account) return t("row_needs_account");
+    if (row.state === "failed" && !row.tables.length) return t("row_failed");
+    if (!harvested(row) && !row.tables.length) return row.kind === "view" ? t("row_view") : t("row_not_fetched");
+    const p = profileOf(row.id);
+    if (!hasShapes(row)) return row.count === null || row.count === undefined ? "" : fmt(row.count);
+    if (!p || p.failed) return p?.failed ? "" : "…";
+    return fmt(p.protection && p.frame ? p.frame.count : p.count);
   }
-  const kindWord = kind => kind ? t("kind_" + kind) : "–";
+  const eyeOn = row => (isProtection(row) ? !protOff.has(levelOf(row)) : shown.has(row.id));
+  const eyeButton = row => `<button type="button" class="eye" data-eye="${esc(row.id)}" aria-pressed="${eyeOn(row)}" title="${esc(t(eyeOn(row) ? "eye_hide" : "eye_show"))}" aria-label="${esc(t(eyeOn(row) ? "eye_hide" : "eye_show"))}: ${esc(title(row))}" ${hasShapes(row) || row.kind === "view" ? "" : "disabled"}>${eyeOn(row) ? ICON.eye : ICON.eyeOff}</button>`;
+  // The grey of a protection level as a swatch: the ink at that level's strength over the ground.
+  const protSwatch = row => `<i class="sw prot" style="background:color-mix(in srgb, var(--ink) ${Math.round(number("--p-" + levelOf(row)) * 100)}%, var(--map))"></i>`;
+  function rowLine(row, withTick = false) {
+    if (row.id === sel && !panel) return openedCard(row);
+    return `<div class="drow ${harvested(row) ? "" : "off"}" data-id="${esc(row.id)}" tabindex="0" role="button">
+      ${withTick && row.can_tick ? `<input type="checkbox" data-tick="${esc(row.id)}" ${row.ticked ? "checked" : ""} title="${esc(t("tick_label"))}" aria-label="${esc(t("tick_label"))}: ${esc(title(row))}">` : eyeButton(row)}
+      ${isProtection(row) ? protSwatch(row) : ""}<span class="name">${esc(title(row))}</span><span class="count num">${esc(countOf(row))}</span><i class="dot ${dotOf(row)}" title="${esc(stateWord(row.state))}"></i></div>`;
+  }
+  const shortDay = iso => { if (!iso) return ""; const day = new Date(iso); return Number.isNaN(day.getTime()) ? "" : day.toLocaleDateString(lang === "nl" ? "nl-NL" : "en-GB", { day: "numeric", month: "short" }); };
+  const areaWord = () => areaName() || t("the_area");
+  // The legend of a dataset: its share per value as one bar, then every
+  // value with its colour, the source's own word, the translation, and how
+  // much there is, largest first. Rows without a value come last.
+  function legendOf(row, p, column) {
+    if (isNumberColumn(row.id, column)) {
+      const about = p.numbers[column], cuts = about.breaks;
+      const steps = [...cuts.map((cut, i) => `${i ? fmt(cuts[i - 1]) + " – " : "≤ "}${fmt(cut)}`), `> ${fmt(cuts[cuts.length - 1])}`];
+      return `<div class="legend" style="margin-top:12px" data-legend="${esc(row.id)}">${steps.map((step, i) => `<div class="lrow"><i class="sw" style="background:var(--n-${Math.min(5, i + 1 + (5 - steps.length))});box-shadow:inset 0 0 0 1px var(--n-edge)"></i><span class="v">${esc(step)}</span></div>`).join("")}</div>`;
+    }
+    const kept = valuesOf(row.id, column); if (!kept) return "";
+    const list = [...kept.values, ...(kept.empty.count ? [{ value: EMPTY_VALUE, ...kept.empty }] : [])];
+    const sizeOf = one => (p.unit === "count" ? one.count : one.amount);
+    const swatch = value => { const fill = valueColour(row.id, column, value); return `background:${fill}${isPale(fill) ? `;box-shadow:inset 0 0 0 1px ${edgeOf(fill)}` : ""}`; };
+    return `<div class="sharebar" aria-hidden="true">${list.filter(one => sizeOf(one) > 0).map(one => `<i style="flex:${sizeOf(one)} 0 0;background:${valueColour(row.id, column, one.value)}"></i>`).join("")}</div>
+      <div class="legend" data-legend="${esc(row.id)}">${list.map(one => { const words = valueWords(row.id, column, one.value); return `<div class="lrow"><i class="sw" style="${swatch(one.value)}"></i><span class="v">${esc(words.own)}</span><span class="tr">${esc(words.tr)}</span><span class="amount num">${esc(fmtAmount(sizeOf(one), p.unit))}</span></div>`; }).join("")}</div>`;
+  }
+  // A dataset without a column to colour it by: its named places when it has
+  // them (the Natura 2000 areas), each with how much lies inside the frame.
+  function placesLegend(row, p) {
+    if (!p.places?.length) return "";
+    const grey = isProtection(row) ? `color-mix(in srgb, var(--ink) ${Math.round(number("--p-" + levelOf(row)) * 100)}%, var(--map))` : markColour(row);
+    return `<p class="facts1" style="margin:10px 0 6px">${esc(p.places_scope === "frame" ? t("places_frame", { count: fmt(p.frame.count), km: fmt((state.area?.buffer_metres || 0) / 1000) }) : t("places_inside", { area: areaWord() }))}</p>
+      <div class="legend" data-legend="${esc(row.id)}">${p.places.map(place => `<div class="lrow"><i class="sw prot" style="background:${grey}"></i><span class="v">${esc(place.name)}</span><span class="tr"></span><span class="amount num">${esc(fmtAmount(place.amount, p.unit))}</span></div>`).join("")}</div>`;
+  }
+  function openedCard(row) {
+    const p = profileOf(row.id), column = colourColumn(row.id);
+    const description = row["about_" + lang] || row.about_en || "";
+    const inside = p && !p.failed && p.has_shapes ? (p.protection && p.frame
+      ? t("fact_frame", { count: fmtAmount(p.total, p.unit), area: areaWord() })
+      : t("fact_inside", { count: fmt(p.count), area: areaWord() })) : "";
+    const facts = [(row.owner || "").split(/ and |,/)[0].trim(), row.licence, inside, shortDay(row.date)].filter(Boolean);
+    const others = versionsOf(row).filter(one => one.id !== row.id && one.tables.length);
+    const notices = [];
+    if (CAN.change && row.needs_account) notices.push(`<div class="notice warn">${esc(t("needs_account", { name: "GBIF" }))} <button type="button" class="linklike" data-do="open-accounts">${esc(t("open_accounts"))}</button></div>`);
+    if (CAN.change && row.needs_area_update) notices.push(`<div class="notice warn">${esc(t("needs_area"))}</div>`);
+    if (CAN.change && row.new_version) notices.push(`<div class="notice warn">${esc(t("new_version"))}</div>`);
+    if (CAN.change && !harvested(row) && row["explanation_" + lang]) notices.push(`<div class="notice">${esc(row["explanation_" + lang])}</div>`);
+    let body = "";
+    if (hasShapes(row)) {
+      if (!p) body = `<p class="working" data-working="${esc(row.id)}">${esc(t("working_out"))}</p>`;
+      else if (p.failed) body = `<p class="working badtext">${esc(p.failed)}</p>`;
+      else {
+        const offered = [...p.colour_columns, ...p.number_columns];
+        if (offered.length) body += `<div class="colourby"><button type="button" data-do="colour-menu" aria-haspopup="listbox" aria-expanded="${colourMenu}"><span>${esc(t("colour_by"))} <b>${esc(column ? lower(columnLabel(row.id, column)) : t("colour_none"))}</b></span>${ICON.down}</button>
+          ${colourMenu ? `<div class="menulist" role="listbox">${[...offered.map(name => [name, lower(columnLabel(row.id, name))]), ["", t("colour_none")]].map(([name, label]) => `<button type="button" role="option" data-colour-by="${esc(name)}" aria-selected="${name === (column || "")}" aria-checked="${name === (column || "")}">${esc(label)}</button>`).join("")}</div>` : ""}</div>`;
+        body += column ? legendOf(row, p, column) : placesLegend(row, p);
+      }
+    }
+    const canUpdate = CAN.change && ["harvested", "failed", "will_harvest", "supply_yourself"].includes(row.state);
+    const download = CAN.download ? (row.download ? `<a class="button" href="${esc(row.download.file)}" download>${esc(t("download"))}</a>` : "")
+      : row.shareable ? `<button type="button" data-do="download-one">${esc(t("download"))}</button>` : "";
+    return `<div class="opened" data-opened="${esc(row.id)}">
+      <div class="title">${eyeButton(row)}<h2>${esc(title(row))}</h2>${row.tag ? `<span class="tag">${esc(row.tag)}</span>` : ""}<span class="grow"></span><i class="dot ${dotOf(row)}" title="${esc(stateWord(row.state))}"></i></div>
+      <div class="inner">
+        ${description ? `<p class="about">${esc(description)}</p>` : ""}
+        <p class="facts1">${facts.map(esc).join(" · ")}</p>
+        ${others.length ? `<p class="also">${esc(t("also_versions"))} ${others.reverse().map(one => `<button type="button" class="linklike" data-version="${esc(one.id)}">${esc(one.year || title(one))}</button>`).join(" · ")}</p>` : ""}
+        ${notices.join("")}${body}
+        <div class="acts">${canUpdate ? `<button type="button" data-do="update-one">${ICON.update}${esc(t(harvested(row) ? "update" : "fetch"))}</button>` : ""}<button type="button" data-do="open-about">${esc(t("about"))}</button>${download}</div>
+      </div></div>`;
+  }
+  function renderData() {
+    const all = listed();
+    const mine = faces(all.filter(row => harvested(row) || needsAttention(row)));
+    const rest = all.filter(row => !harvested(row) && !needsAttention(row) && !versionsOf(row).some(harvested));
+    const harvestedCount = all.filter(harvested).length;
+    const groupOf = row => (isProtection(row) ? "protection" : row.group);
+    const order = ["protection", ...GROUP_ORDER];
+    const groups = [...new Set(mine.map(groupOf))].sort((a, b) => (order.indexOf(a) + 1 || 99) - (order.indexOf(b) + 1 || 99));
+    // Protection comes last: it frames the data, it is not the subject.
+    groups.sort((a, b) => (a === "protection") - (b === "protection"));
+    const word = group => (group === "protection" ? t("group_protection") : groupWord(group));
+    const body = groups.map(group => `<div class="group label">${esc(word(group))}</div>` + mine.filter(row => groupOf(row) === group).map(row => rowLine(row)).join("")).join("");
+    const more = rest.length ? `<div class="more"><button type="button" data-do="more" aria-expanded="${showMore}">${esc(t("more_datasets", { count: fmt(rest.length) }))} ${showMore ? ICON.down : ICON.right}</button></div>
+      ${showMore ? `<div class="morelist">${rest.map(row => rowLine(row, CAN.change)).join("")}</div>` : ""}` : "";
+    const foot = FILES ? `<div class="foot"><button type="button" class="linklike" data-do="open-fit">${esc(t("fit_button"))}</button><button type="button" class="linklike" data-do="open-setup">${esc(t("setup_button"))}</button>
+      ${state?.download_all ? `<a href="${esc(state.download_all.file)}" download>${esc(t("download_all"))} (${bytes(state.download_all.bytes)})</a>` : ""}
+      ${state?.published ? `<span>${esc(t("published_on", { date: state.published }))}</span>` : ""}</div>` : "";
+    $("left").innerHTML = `<div class="scroll"><div class="cardhead"><h1>${esc(t("your_data"))}</h1><span class="soft small num" id="harvested-count">${esc(t("n_of_m", { n: fmt(harvestedCount), m: fmt(dataRows().length) }))}</span></div>
+      ${!hasArea && CAN.change ? `<div class="notice" style="margin:0 22px 8px">${esc(t("no_area"))} <button type="button" class="linklike" data-do="open-area">${esc(t("choose_area"))}</button></div>` : ""}
+      ${FILES ? `<p class="intro">${esc(t("files_intro"))}</p>` : ""}
+      ${body || `<p class="intro">${esc(t("nothing_harvested"))}</p>`}${more}</div>${foot}`;
+  }
 
-  // ---------------------------------------------------- the analysis card
-  // Every analysis has the same card: the question, the data used, the
-  // choices made, the result, and what it can't tell you. Two tabs hold
-  // them: Result and Choices (and, in the app, the Rows table).
+
+  // ------------------------------------------------- the Analysis tab's card
+  // An analysis answers one question and makes its own map. Its card says,
+  // top to bottom: the question, the result inside the study area, the
+  // datasets it was made from (each a link into the Data tab), the choices
+  // that were made (each group opens in place), and at the bottom "Run
+  // again" and what it can't tell.
   //
   // The answer comes from the server (website/analysis.py): the settings
   // are a list of groups, each a question ("What cuts a green area?") with
-  // its settings; a setting has a label, what it means, the reason for its
-  // value and one or more controls. In the app a control saves its change
-  // at once; "Run again" then works the analysis out. Published, the same
-  // list is shown locked, with the values the result was made with.
+  // its settings. In the app a control saves its change at once; "Run
+  // again" then works the analysis out. Published, the same list is shown
+  // locked, with the values the result was made with.
   const hasResult = row => (FILES ? row.tables.length > 0 : (row.profiles_with_result || []).includes(profile));
   const num = (value, places = 1) => (value === null || value === undefined ? "–" : Number(value).toLocaleString(lang === "nl" ? "nl-NL" : "en-GB", { maximumFractionDigits: places }));
-  function renderAnalysis(row, d) {
-    const tabs = ["about", "choices", ...(CAN.rows && hasResult(row) ? ["rows"] : [])];
-    if (!tabs.includes(tab)) tab = "about";
-    const names = { about: t("hq_tab_result"), choices: t("hq_tab_choices"), rows: t("rows") };
-    let body = `<p class="soft">${esc(t("loading"))}</p>`;
-    if (d && d.analysis) body = tab === "choices" ? choicesTab(row, d) : tab === "rows" ? rowsTab(row, d) : resultTab(row, d);
-    else if (d && d.audit_problem) body = `<p class="badtext">${esc(d.audit_problem)}</p>`;
-    $("card").innerHTML = `<h2>${esc(title(row))}</h2><p class="other">${esc(title(row, other()))}</p>
-      <div class="tabs" role="tablist">${tabs.map(key => `<button type="button" role="tab" data-tab="${key}" aria-selected="${tab === key}">${esc(names[key])}</button>`).join("")}</div>${body}`;
-  }
-  // The profile picker and the run button: only in the app.
-  function profileBar(d) {
-    if (!CAN.change || d.locked) return "";
-    const options = (d.profiles || []).map(one => `<option value="${esc(one.id)}" ${one.id === d.profile ? "selected" : ""}>${esc(one.title)}${one.has_result ? "" : ` (${esc(t("hq_profile_no_result"))})`}</option>`).join("");
-    return `<div class="hq-bar"><label for="hq-profile">${esc(t("hq_profile"))}</label><select id="hq-profile">${options}</select>
-      <button type="button" class="main" data-do="hq-run" ${d.problem ? "disabled" : ""}>${esc(d.run ? t("hq_run_again") : t("hq_run"))}</button></div>
-      ${d.problem ? `<p class="badtext small" id="hq-problem">${esc(d.problem)}</p>` : ""}`;
-  }
-  function classTable(summary, previous) {
-    const classes = ["high", "medium", "low"];
-    const sum = values => classes.reduce((total, name) => total + (values?.[name] || 0), 0);
-    const head = previous
-      ? `<tr><th>${esc(t("hq_t_class"))}</th><th class="num">${esc(t("hq_before"))} (ha)</th><th class="num">${esc(t("hq_after"))} (ha)</th><th class="num">${esc(t("hq_before"))}</th><th class="num">${esc(t("hq_after"))}</th></tr>`
-      : `<tr><th>${esc(t("hq_t_class"))}</th><th class="num">${esc(t("hq_t_ha"))}</th><th class="num">${esc(t("hq_t_patches"))}</th></tr>`;
-    const line = (label, ha, patches, before) => previous
-      ? `<tr><td>${label}</td><td class="num">${num(before.ha)}</td><td class="num">${num(ha)}</td><td class="num">${fmt(before.patches)}</td><td class="num">${fmt(patches)}</td></tr>`
-      : `<tr><td>${label}</td><td class="num">${num(ha)}</td><td class="num">${fmt(patches)}</td></tr>`;
-    return `<table class="hq-classes"><thead>${head}</thead><tbody>
-      ${classes.map(name => line(`<i class="sw" style="background:${colour("--q-" + name)}"></i>${esc(t("hq_class_" + name))}`, summary.hectares[name], summary.patches[name],
-                                 { ha: previous?.hectares?.[name], patches: previous?.patches?.[name] })).join("")}
-      ${line(`<b>${esc(t("hq_total"))}</b>`, sum(summary.hectares), summary.patches_total, { ha: previous ? sum(previous.hectares) : null, patches: previous?.patches_total })}</tbody></table>`;
-  }
-  function resultTab(row, d) {
-    const run = d.run, summary = run?.summary;
-    const area = summary?.area_name || areaName();
-    let result = `<p class="soft">${esc(t("hq_not_run"))}</p>`;
-    if (run) {
-      result = `<p class="small soft" style="margin:0 0 4px">${esc(summary.inside_area && area ? t("hq_result_inside", { area }) : t("hq_result_all"))}</p>
-        ${classTable(summary, null)}
-        <p class="soft small">${esc(t("hq_patches_note"))} ${esc(t("hq_near_water", { percent: num(summary.near_water_pct, 0) }))}</p>
-        ${(summary.other || []).length || (summary.ungrouped || []).length ? `<details class="hq-change" id="hq-other"><summary>${esc(t("hq_other_title"))}</summary><ul class="hq-list small">
-          ${(summary.other || []).map(one => `<li>${esc(t("hq_layer_" + one.layer))}: ${esc([one.first, one.second].filter(Boolean).join(" / ") || "–")} (${fmt(one.count)})</li>`).join("")}
-          ${(summary.ungrouped || []).map(one => `<li>${esc(t("hq_other_green"))}: ${esc(one.word || "–")} (${fmt(one.count)})</li>`).join("")}</ul></details>` : ""}
-        <p class="soft small" id="hq-made">${esc(t("hq_made", { date: day(run.run_at), profile: d.profile_title, seconds: num(run.seconds, 0), mark: run.settings_mark }))}</p>`;
+  // Analyses that are planned but not built yet: named, so the plan shows; they cannot be chosen.
+  const PLANNED = [["roles", "next"], ["connections", "later"]];
+  function renderAnalysis() {
+    const analyses = rows.filter(row => row.analysis);
+    const row = rowOf(ana), d = details[ana];
+    const pills = `<div class="pills">${analyses.map(one => `<button type="button" data-analysis="${esc(one.id)}" aria-pressed="${one.id === ana}">${esc(title(one))}</button>`).join("")}
+      ${PLANNED.map(([name, when]) => `<span>${esc(t("planned_" + name))} · ${esc(t("planned_" + when))}</span>`).join("")}</div>`;
+    if (!row) { $("left").innerHTML = `<div class="scroll">${pills}</div>`; return; }
+    let body = `<p class="soft">${esc(t("loading"))}</p>`, foot = "";
+    if (d && d.analysis) {
+      const locked = d.locked || !CAN.change, run = d.run, summary = run?.summary;
+      const classes = ["high", "medium", "low"];
+      const area = summary?.area_name || areaName();
+      const result = !run ? `<p class="soft" id="hq-not-run">${esc(t("hq_not_run"))}</p>` : `<div class="classbar" aria-hidden="true">${classes.map(name => `<i style="flex:${summary.hectares[name] || 0} 0 0;background:var(--q-${name})"></i>`).join("")}</div>
+        <div class="classes" id="hq-classes">${classes.map(name => `<i class="sw" style="background:var(--q-${name})"></i><span>${esc(t("hq_class_" + name))}</span><b class="num">${num(summary.hectares[name], 0)} ha</b><span class="soft num">${esc(t("hq_n_areas", { count: fmt(summary.patches[name]) }))}</span>`).join("")}</div>`;
       // What the run before this one gave: only in the app, where runs are made.
-      if (run.previous?.hectares && !d.locked)
-        result += `<details class="hq-change" ${jobJustRan ? "open" : ""}><summary>${esc(t("hq_changed_title"))}</summary>${classTable(summary, run.previous)}</details>`;
-    }
-    const download = CAN.download && row.download ? `<a class="button main" href="${esc(row.download.file)}" download>${esc(t("download_one"))} (${bytes(row.download.bytes)})</a>` : "";
-    return `${profileBar(d)}
-      ${d.stale ? `<div class="notice" id="hq-stale">${esc(t("hq_stale"))}</div>` : ""}
-      <h3 style="margin-top:8px">${esc(t("hq_h_question"))}</h3><p class="hq-question">${esc(d.question)}</p><p class="soft">${esc(d.about)}</p>
-      <h3>${esc(t("hq_h_result"))}</h3>${result}
-      <h3>${esc(t("hq_h_data"))}</h3><ul class="hq-list">${d.data.map(one => `<li>${esc(one.title)} <span class="soft small">(<code>${esc(one.id)}</code>${one.count ? `; ${esc(t("hq_data_line", { count: fmt(one.count), date: one.cleaned ? day(one.cleaned).slice(0, 10) : "–" }))}` : `; ${esc(t("hq_data_line_now"))}`})</span></li>`).join("")}
-        <li>${esc(t("hq_data_area"))} <span class="soft small">(${esc(t("hq_data_area_line", { area: area || "–" }))})</span></li></ul>
-      <h3>${esc(t("hq_h_choices"))}</h3><ul class="hq-list" id="hq-rule">${d.rule.map(line => `<li>${esc(line)}</li>`).join("")}</ul>
-      <p class="soft small">${esc(t("hq_choices_pointer"))}</p>
-      <h3>${esc(t("hq_h_limits"))}</h3><ul class="hq-list" id="hq-limits">${d.limits.map(line => `<li>${esc(line)}</li>`).join("")}</ul>
-      <div class="acts">${download}<button type="button" data-do="pin">${esc(shown.has(row.id) ? t("take_off_map") : t("show_on_map"))}</button></div>`;
+      const before = run?.previous?.hectares && !locked ? run.previous : null;
+      const change = !before ? "" : `<details class="hq-kinds hq-change" ${jobJustRan ? "open" : ""}><summary>${esc(t("hq_changed_title"))}</summary>
+        <table><thead><tr><th></th><th class="num">${esc(t("hq_before"))} (ha)</th><th class="num">${esc(t("hq_now"))} (ha)</th><th class="num">${esc(t("hq_before"))}</th><th class="num">${esc(t("hq_now"))}</th></tr></thead>
+        <tbody>${classes.map(name => `<tr><td>${esc(t("hq_class_" + name))}</td><td class="num">${num(before.hectares[name], 0)}</td><td class="num">${num(summary.hectares[name], 0)}</td><td class="num">${fmt(before.patches?.[name] ?? 0)}</td><td class="num">${fmt(summary.patches[name])}</td></tr>`).join("")}
+        <tr><td>${esc(t("hq_total"))}</td><td class="num">${num(classes.reduce((sum, name) => sum + (before.hectares[name] || 0), 0), 0)}</td><td class="num">${num(classes.reduce((sum, name) => sum + (summary.hectares[name] || 0), 0), 0)}</td><td class="num">${fmt(before.patches_total ?? classes.reduce((sum, name) => sum + (before.patches?.[name] || 0), 0))}</td><td class="num">${fmt(summary.patches_total)}</td></tr></tbody></table></details>`;
+      const groups = d.groups.map(group => {
+        const open = openGroup === group.id;
+        let inside = "";
+        if (open) {
+          inside = (group.about ? `<p class="soft small">${esc(group.about)}</p>` : "") + group.entries.map(entry => entryBox(entry, locked)).join("");
+          if (group.id === "class") inside = `<div class="box"><b>${esc(t("hq_rule_title"))}</b><ul class="hq-list">${d.rule.map(line => `<li>${esc(line)}</li>`).join("")}</ul></div>` + inside;
+          // Which words of the base map are which kind: shown, and changed in the file.
+          if (group.id === "cuts") inside += `<details class="hq-kinds"><summary>${esc(t("hq_kinds_title"))}</summary><p class="soft small">${esc(t("hq_kinds_hint"))}</p>
+            <table><tbody>${d.kinds.map(kind => `<tr><td>${esc(kind.title)}<br><span class="soft small">${esc(t("hq_layer_" + kind.layer))}</span></td><td class="small">${kind.ways.length ? kind.ways.map(way => esc(way)).join("<br>") : esc(t("hq_kinds_other"))}</td></tr>`).join("")}</tbody></table></details>`;
+          // The five groups of vegetation are this analysis's own choice: here, never in Data.
+          if (group.id === "green") inside += `<details class="hq-kinds"><summary>${esc(t("hq_kinds_title"))}</summary><table><tbody>${d.vegetation.map(one => `<tr><td>${esc(one.title)}</td><td class="small">${esc(one.words.join(", ") || "–")}</td></tr>`).join("")}</tbody></table></details>`;
+        }
+        const changed = group.entries.some(entry => entry.fields.some(one => one.changed));
+        return `<section data-hq-group-box="${esc(group.id)}"><button type="button" class="choice" data-hq-group="${esc(group.id)}" aria-expanded="${open}"><span>${esc(group.question)}${changed ? ` <span class="flag warn">${esc(t("hq_changed_mark"))}</span>` : ""}</span><span class="sum">${esc(group.summary)}</span>${ICON.right}</button>
+          ${open ? `<div class="hq-inside">${inside}</div>` : ""}</section>`;
+      }).join("");
+      // Profiles: named sets of settings. The picker and "save as" only in the app.
+      const profiles_ = locked ? "" : `<div class="profilerow"><select id="hq-profile" aria-label="${esc(t("hq_profile"))}">${(d.profiles || []).map(one => `<option value="${esc(one.id)}" ${one.id === d.profile ? "selected" : ""}>${esc(one.title)}${one.has_result ? "" : ` (${esc(t("hq_profile_no_result"))})`}</option>`).join("")}</select></div>
+        <details class="hq-kinds" id="hq-saving"><summary>${esc(t("hq_save_as"))}</summary><p class="soft small" style="margin:4px 0 6px">${esc(t("hq_save_hint"))}</p>
+          <div class="pair"><input type="text" id="hq-save-name" autocomplete="off" maxlength="60" placeholder="${esc(t("hq_save_name"))}" aria-label="${esc(t("hq_save_as"))}"><button type="button" data-do="hq-save">${esc(t("hq_save"))}</button></div>
+          <p class="small badtext" id="hq-save-err"></p>
+          ${d.profile === "general" && d.changed ? `<p class="small soft" style="margin:8px 0 4px">${esc(t("hq_changed_count", { count: d.changed }))}</p><button type="button" data-do="hq-reset">${esc(t("hq_reset_general"))}</button>` : ""}</details>`;
+      body = `<p class="question" id="hq-question">${esc(d.question)}</p>
+        ${d.stale ? `<div class="notice warn" id="hq-stale">${esc(t("hq_stale"))}</div>` : ""}
+        <div class="part"><span class="label">${esc(area ? t("hq_result_inside", { area }) : t("hq_h_result"))}</span>${result}${change}</div>
+        <div class="part"><span class="label">${esc(t("made_from"))}</span><div class="chips" id="hq-made-from">${d.data.map(one => { const from = rowOf(one.id); return `<button type="button" data-made-from="${esc(one.id)}"><i class="dot ${from ? dotOf(from) : ""}"></i>${esc(from ? title(from) : one.title)}</button>`; }).join("")}</div></div>
+        <div class="part"><span class="label">${esc(t("choices_profile", { profile: d.profile_title || d.profile }))}</span>
+          <p class="small badtext" id="hq-err" style="margin:0"></p><div class="hq-groups">${groups}</div>${profiles_}</div>`;
+      const when = run ? t("hq_ran", { date: shortDay(run.run_at) }) : "";
+      const download = CAN.download && row.download ? `<a class="button" href="${esc(row.download.file)}" download>${esc(t("download"))}</a>` : "";
+      foot = `<div class="anfoot">${locked ? download : `<button type="button" class="main" data-do="hq-run" ${d.problem ? "disabled" : ""}>${esc(run ? t("hq_run_again") : t("hq_run"))}</button>`}
+        <button type="button" data-do="open-limits">${esc(t("hq_cant_tell"))}</button><span class="when" id="hq-made" title="${esc(run ? t("hq_made", { date: day(run.run_at), profile: d.profile_title, seconds: num(run.seconds, 0), mark: run.settings_mark }) : "")}">${esc(when)}</span></div>
+        ${d.problem && !locked ? `<p class="badtext small" id="hq-problem" style="margin:-8px 22px 12px">${esc(d.problem)}</p>` : ""}`;
+    } else if (d && d.audit_problem) body = `<p class="badtext">${esc(d.audit_problem)}</p>`;
+    $("left").innerHTML = `<div class="scroll">${pills}<div class="an"><h1>${esc(title(row))}</h1>${body}</div></div>${foot}`;
   }
-  // One value of a setting as a control: a switch for yes or no, a short
-  // list for a pick, a number field with its unit, ticks for several.
   function control(entry, one, locked) {
     const mark = `data-hq-setting="${esc(entry.id)}" data-hq-key="${esc(one.key)}"`, off = locked ? "disabled" : "";
     const named = one.label ? `<span class="hq-name">${esc(one.label)}</span>` : "";
@@ -620,45 +684,14 @@
       ${entry.reason ? `<p class="small hq-reason"><span class="soft">${esc(t("hq_reason"))}</span> ${esc(entry.reason)}</p>` : ""}
       ${changed && !locked ? `<button type="button" class="quiet small" data-hq-back="${esc(entry.id)}">↺ ${esc(t("hq_back"))}</button>` : ""}</div>`;
   }
-  function choicesTab(row, d) {
-    const locked = d.locked || !CAN.change;
-    const groups = d.groups.map(group => {
-      const open = openGroup === group.id;
-      let inside = "";
-      if (open) {
-        inside = (group.about ? `<p class="soft small hq-about">${esc(group.about)}</p>` : "") + group.entries.map(entry => entryBox(entry, locked)).join("");
-        if (group.id === "class") inside = `<div class="box"><b>${esc(t("hq_rule_title"))}</b><ul class="hq-list">${d.rule.map(line => `<li>${esc(line)}</li>`).join("")}</ul></div>` + inside;
-        // Which words of the base map are which kind: shown, and changed in the file.
-        if (group.id === "cuts") inside += `<details class="hq-kinds"><summary>${esc(t("hq_kinds_title"))}</summary><p class="soft small">${esc(t("hq_kinds_hint"))}</p>
-          <table><tbody>${d.kinds.map(kind => `<tr><td>${esc(kind.title)}<br><span class="soft small">${esc(t("hq_layer_" + kind.layer))}</span></td><td class="small">${kind.ways.length ? kind.ways.map(way => esc(way)).join("<br>") : esc(t("hq_kinds_other"))}</td></tr>`).join("")}</tbody></table></details>`;
-        if (group.id === "green") inside += `<details class="hq-kinds"><summary>${esc(t("hq_kinds_title"))}</summary><table><tbody>${d.vegetation.map(one => `<tr><td>${esc(one.title)}</td><td class="small">${esc(one.words.join(", ") || "–")}</td></tr>`).join("")}</tbody></table></details>`;
-      }
-      const changed = group.entries.some(entry => entry.fields.some(one => one.changed));
-      return `<section class="hq-group ${open ? "open" : ""}" data-hq-group-box="${esc(group.id)}">
-        <button type="button" class="hq-q" data-hq-group="${esc(group.id)}" aria-expanded="${open}"><span><b>${esc(group.question)}</b>${changed ? ` <span class="flag warn">${esc(t("hq_changed_mark"))}</span>` : ""}<br><span class="soft small">${esc(group.summary)}</span></span><span class="hq-arrow" aria-hidden="true">${open ? "▾" : "▸"}</span></button>
-        ${open ? `<div class="hq-inside">${inside}</div>` : ""}</section>`;
-    }).join("");
-    const saving = locked ? "" : `<div class="box hq-save"><b>${esc(t("hq_save_as"))}</b><p class="soft small" style="margin:2px 0 6px">${esc(t("hq_save_hint"))}</p>
-        <div class="pair"><input type="text" id="hq-save-name" autocomplete="off" maxlength="60" placeholder="${esc(t("hq_save_name"))}" aria-label="${esc(t("hq_save_as"))}"><button type="button" data-do="hq-save">${esc(t("hq_save"))}</button></div>
-        <p class="small badtext" id="hq-save-err"></p>
-        ${d.profile === "general" && d.changed ? `<p class="small soft" style="margin:8px 0 4px">${esc(t("hq_changed_count", { count: d.changed }))}</p><button type="button" data-do="hq-reset">${esc(t("hq_reset_general"))}</button>` : ""}</div>`;
-    return `${profileBar(d)}
-      ${d.stale ? `<div class="notice" id="hq-stale">${esc(t("hq_stale"))}</div>` : ""}
-      <p class="soft small" id="hq-intro">${esc(locked ? t("hq_locked") : t("hq_choices_intro", { file: d.file || "" }))}</p>
-      <p class="small badtext" id="hq-err"></p>
-      <div class="hq-groups">${groups}</div>${saving}`;
-  }
-  // A control was changed: save it, and show the card the server sends back.
   let jobJustRan = false;
   async function analysisSend(path, values) {
-    const answer = await send("/analysis" + path, { id: sel, profile, ...values });
+    const answer = await send("/analysis" + path, { id: ana, profile, ...values });
     if (answer.stamp) lastStamp = answer.stamp;      // our own change: not "changed elsewhere"
     if (answer.profile && answer.profile !== profile) setProfile(answer.profile);
-    if (answer.card) { details[sel] = answer.card; details[sel].language = lang; }
+    if (answer.card) { details[ana] = answer.card; details[ana].language = lang; }
     jobJustRan = false;
-    const top = $("card").scrollTop;
-    renderCard(); $("card").scrollTop = top;
-    renderLegend();
+    renderLeft();
     return answer;
   }
   function setProfile(name) {
@@ -666,7 +699,7 @@
     try { localStorage.setItem("nb-profile", name); } catch (e) { /* no storage */ }
   }
   async function changeSetting(el) {
-    const d = el.dataset, detail = details[sel];
+    const d = el.dataset, detail = details[ana];
     const entry = detail?.groups?.flatMap(group => group.entries).find(one => one.id === d.hqSetting);
     const one = entry?.fields.find(field => field.key === d.hqKey);
     if (!one) return;
@@ -680,23 +713,870 @@
       // Keep the keyboard where it was.
       const again = document.querySelector(`[data-hq-setting="${CSS.escape(entry.id)}"][data-hq-key="${CSS.escape(one.key)}"]${d.hqTick ? `[data-hq-tick="${CSS.escape(d.hqTick)}"]` : ""}`);
       if (again) again.focus();
-    } catch (error) { renderCard(); if ($("hq-err")) $("hq-err").textContent = error.message; }
+    } catch (error) { renderLeft(); if ($("hq-err")) $("hq-err").textContent = error.message; }
   }
   async function backToStart(id) {
-    const entry = details[sel]?.groups?.flatMap(group => group.entries).find(one => one.id === id);
+    const entry = details[ana]?.groups?.flatMap(group => group.entries).find(one => one.id === id);
     if (!entry) return;
     try { for (const one of entry.fields.filter(field => field.changed)) await analysisSend("/setting", { setting: id, key: one.key, value: one.start }); }
-    catch (error) { renderCard(); if ($("hq-err")) $("hq-err").textContent = error.message; }
+    catch (error) { renderLeft(); if ($("hq-err")) $("hq-err").textContent = error.message; }
   }
   async function chooseProfile(name) {
     setProfile(name); jobJustRan = false;
-    delete details[sel]; rowsPage = null;
-    renderCard();
-    if (mapReady) { removeDataset(sel); drawDatasets(); }
-    await loadDetail(sel);
-    renderLegend();
+    delete details[ana]; rowsPage = null;
+    renderLeft();
+    if (mapReady) { removeDataset(ana); drawDatasets(); }
+    await loadDetail(ana);
   }
 
+  function renderLeft() {
+    if (!state?.collection) { $("left").innerHTML = ""; return; }
+    const scroller = $("left").querySelector(".scroll"), top = scroller ? scroller.scrollTop : 0;
+    if (panel === "area") $("left").innerHTML = '<div class="scroll"><div class="an" id="card"></div></div>', renderArea();
+    else if (mode === "analysis") renderAnalysis();
+    else renderData();
+    const again = $("left").querySelector(".scroll"); if (again) again.scrollTop = top;
+    // The map is fitted beside the card: a mark for tests that the card is drawn.
+    document.body.dataset.left = panel || mode;
+  }
+
+  // ---------------------------------------------------------- the Table view
+  // The opened dataset's rows in a large card: the pieces inside the study
+  // area, each with its size there, largest first. In the app the server
+  // sorts, searches and keeps only what is in the map's view (/rows with
+  // inside=1); published, the rows are saved files in that same order, a
+  // hundred to a file, and only the paging works.
+  let rowsQuery = { id: null, offset: 0, search: "", sort: "", desc: false, inView: false, feature: "" };
+  let rowsPage = null;        // the last /rows answer, for rowsQuery.id
+  let rowsAsked = 0, rowsLoading = false, rowsTimer = null;
+  let picked = null;          // the row (on this page) shown on the map
+  let columnsMenu = false;
+  const hiddenColumns = {};   // dataset id -> Set of the columns not shown
+  // A new dataset starts on its first page, unsearched; "only what's in view" stays.
+  function rowsFor(id) {
+    if (rowsQuery.id === id) return;
+    rowsQuery = { id, offset: 0, search: "", sort: "", desc: false, inView: rowsQuery.inView, feature: "" };
+    rowsPage = null; picked = null; showPicked(null);
+  }
+  // How many rows fit the card: the app asks for exactly that many; a published file holds a hundred.
+  const rowsFit = () => (FILES ? 100 : Math.max(8, Math.min(100, Math.floor(($("hero").clientHeight - 62 - 38 - 46) / 38))));
+  async function loadRows() {
+    const q = rowsQuery; if (!q.id) return;
+    const asked = ++rowsAsked; rowsLoading = true;
+    const values = { ...about(q.id), offset: q.offset, inside: 1, size: rowsFit(), first: colourColumn(q.id) || "" };
+    if (q.search) values.search = q.search;
+    if (q.sort) { values.sort = q.sort; if (q.desc) values.desc = 1; }
+    if (q.feature !== "") values.feature = q.feature;
+    else if (q.inView && mapReady) { const b = map.getBounds(); values.box = [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()].map(v => v.toFixed(5)).join(","); }
+    let answer;
+    try { answer = await ask("/rows", values); } catch (error) { answer = { problem: error.message }; }
+    if (asked !== rowsAsked) return;
+    rowsLoading = false;
+    rowsPage = { ...answer, id: q.id };
+    picked = null;
+    if (view === "table") renderTable();
+  }
+  // Which columns the table starts with: the colour-by column, the size,
+  // who made it, when it entered the source and its number plate. The rest
+  // is one click away under "Columns".
+  function startColumns(id, columns) {
+    const p = profileOf(id) || {};
+    const wanted = [columns[0], "nb_size", p.holders?.column, p.dates?.column, "feature_id"].filter(name => name && columns.includes(name));
+    const first = [...new Set(wanted)];
+    for (const name of columns) if (first.length < 5 && !first.includes(name)) first.push(name);
+    return new Set(columns.filter(name => !first.includes(name)));
+  }
+  function renderTable() {
+    const row = rowOf(sel), hero = $("hero");
+    if (!row) { hero.innerHTML = `<div class="herohead"><h1>${esc(t("table"))}</h1></div><div class="herobody"><p class="empty">${esc(t("table_choose"))}</p></div>`; return; }
+    rowsFor(row.id);
+    const p = profileOf(row.id), q = rowsQuery, page = rowsPage && rowsPage.id === row.id ? rowsPage : null;
+    // Published: a dataset too large for pages, or without rows to tell apart.
+    if (FILES && (!row.table || row.table.too_large)) {
+      hero.innerHTML = `<div class="herohead"><h1>${esc(title(row))}</h1></div><div class="herobody"><p class="empty" id="table-download">${esc(t("table_download"))}<br><br>
+        ${row.download ? `<a class="button main" href="${esc(row.download.file)}" download>${esc(t("download"))} (${bytes(row.download.bytes)})</a>` : ""}</p></div>`;
+      return;
+    }
+    if (!page && !rowsLoading) loadRows();
+    const column = colourColumn(row.id);
+    const unitWord = { ha: t("col_area"), km: t("col_length"), count: t("col_count") }[page?.unit || p?.unit || "ha"];
+    const sub = !page || page.problem ? "" : page.inside
+      ? t("table_sub", { count: fmt(page.total), area: areaWord() }) + (q.sort && q.sort !== "nb_size" ? "" : " · " + t("table_largest_first"))
+      : t("table_sub_all", { count: fmt(page.total) });
+    const tools = CAN.sort ? `<div class="tools"><input type="search" class="rows-q" value="${esc(q.search)}" placeholder="${esc(t("rows_search"))}" aria-label="${esc(t("rows_search"))}">
+        <label><input type="checkbox" data-rows-view ${q.inView ? "checked" : ""}><span>${esc(t("rows_in_view"))}</span></label>
+        <div class="menu"><button type="button" data-do="columns-menu" aria-expanded="${columnsMenu}">${esc(t("columns"))}</button>${columnsMenu && page?.columns ? `<div class="menulist wide" id="columnlist">${page.columns.filter(name => name !== "nb_size").map(name => `<label class="pick"><input type="checkbox" data-column="${esc(name)}" ${hiddenColumns[row.id]?.has(name) ? "" : "checked"}><span>${esc(capital(columnLabel(row.id, name)))}</span></label>`).join("")}</div>` : ""}</div></div>`
+      : `<div class="tools"><span class="soft small">${esc(t("table_published"))}</span></div>`;
+    let body = `<p class="empty">${esc(t("loading"))}</p>`, foot = "";
+    if (page?.problem) body = `<p class="empty badtext">${esc(page.problem)}</p>`;
+    else if (page && !page.columns.length) body = `<p class="empty">${esc(t("rows_none"))}</p>`;
+    else if (page) {
+      if (!hiddenColumns[row.id]) hiddenColumns[row.id] = startColumns(row.id, page.columns);
+      const hidden = hiddenColumns[row.id];
+      const dateColumn = p?.dates?.column;
+      // Left to right: what it is, how big, who made it, when, then the rest; its number plate last.
+      const place = name => { const at = [page.columns[0], "nb_size", p?.holders?.column, dateColumn].indexOf(name); return at >= 0 ? at : name === (page.key || "feature_id") ? 99 : 10; };
+      const at = page.columns.map((name, i) => [name, i]).filter(([name]) => !hidden.has(name)).sort((a, b) => place(a[0]) - place(b[0]));
+      const head = at.map(([name]) => {
+        const sorted = (q.sort || (page.inside ? "nb_size" : "")) === name ? ((name === "nb_size" && !q.sort) || q.desc ? " ↓" : " ↑") : "";
+        const label = name === "nb_size" ? unitWord : columnLabel(row.id, name);
+        const inner = `${esc(label)}${sorted}`;
+        return `<th class="${name === "nb_size" ? "num" : ""}">${CAN.sort ? `<button type="button" data-sort="${esc(name)}">${inner}</button>` : `<button type="button" disabled style="opacity:1;cursor:default">${inner}</button>`}</th>`;
+      }).join("");
+      const cell = (name, value, first) => {
+        if (name === "nb_size") return `<td class="num size"><b>${esc(fmtExact(Number(value)))}</b> ${esc(page.unit === "count" ? "" : page.unit)}</td>`;
+        if (first && column === name) { const words = valueWords(row.id, name, value === null || value === undefined || value === "" ? EMPTY_VALUE : String(value)); const fill = valueColour(row.id, name, value === null || value === undefined || value === "" ? EMPTY_VALUE : String(value));
+          return `<td class="first"><i class="sw" style="background:${fill}${isPale(fill) ? `;box-shadow:inset 0 0 0 1px ${edgeOf(fill)}` : ""}"></i>${esc(words.own)}<span class="tr">${esc(words.tr)}</span></td>`; }
+        const text = value === null || value === undefined ? "" : String(value);
+        if (name === dateColumn || /^\d{4}-\d\d-\d\d[T ]/.test(text)) return `<td class="num" style="text-align:left">${esc(text.slice(0, 10))}</td>`;
+        if (/(^|_)id$/.test(name) || name === "version") return `<td class="id" title="${esc(text)}">${esc(text.length > 26 ? text.slice(0, 25) + "…" : text)}</td>`;
+        return `<td${text.length > 28 ? ` title="${esc(text.slice(0, 2000))}"` : ""}>${esc(text.slice(0, 200))}</td>`;
+      };
+      const can = i => page.has_shape && (page.shapes?.[i] || page.boxes?.[i]);
+      const lines = page.rows.map((r, i) => `<tr${i === picked ? ' class="picked"' : ""}${can(i) ? ` data-pick="${i}"` : ""}>${at.map(([name, index], n) => cell(name, r[index], n === 0)).join("")}</tr>`).join("");
+      body = `<table class="rows" id="rows"><thead><tr>${head}</tr></thead><tbody>${lines}</tbody></table>`;
+      const size = page.size || 100, last = Math.max(1, Math.ceil(page.total / size)), now = Math.floor(page.offset / size) + 1;
+      const near = [...new Set([1, 2, 3, now - 1, now, now + 1, last].filter(n => n >= 1 && n <= last))].sort((a, b) => a - b);
+      const pages = near.map((n, i) => (i && n - near[i - 1] > 1 ? '<span class="soft">…</span>' : "") + `<button type="button" data-page="${n}" aria-current="${n === now}">${fmt(n)}</button>`).join("");
+      foot = `<div class="tablefoot"><span id="rows-range">${esc(page.total ? t("rows_range", { from: fmt(page.offset + 1), to: fmt(page.offset + page.rows.length), total: fmt(page.total) }) : t("rows_found_none"))}${page.has_shape && page.total ? " · " + esc(t("rows_click")) : ""}</span>
+        ${q.feature !== "" ? `<button type="button" data-do="rows-all">${esc(t("rows_show_all"))}</button>` : ""}
+        <span class="pages"><button type="button" data-page="${now - 1}" ${now <= 1 ? "disabled" : ""} aria-label="${esc(t("rows_previous"))}">‹</button>${pages}<button type="button" data-page="${now + 1}" ${now >= last ? "disabled" : ""} aria-label="${esc(t("rows_next"))}">›</button></span></div>`;
+    }
+    const keep = document.activeElement?.classList?.contains("rows-q") ? document.activeElement.selectionStart : null;
+    hero.innerHTML = `<div class="herohead"><h1>${esc(title(row))}</h1><span class="soft" id="table-sub">${esc(sub)}</span>${tools}</div><div class="tablewrap">${body}</div>${foot}`;
+    if (keep !== null) { const input = hero.querySelector(".rows-q"); input.focus(); input.setSelectionRange(keep, keep); }
+    document.body.dataset.table = page ? row.id : "";
+  }
+  function rowsFollowMap() {
+    if (Date.now() < rowsKeepUntil || !rowsQuery.inView || rowsQuery.feature !== "" || view !== "table") return;
+    rowsQuery.offset = 0; loadRows();
+  }
+  let rowsKeepUntil = 0;      // a move made by picking a row does not reload the rows
+  // A row on the map: drawn over everything, and the map goes to it.
+  function showPicked(shape, go = true) {
+    onTop.picked = shape ? { type: "FeatureCollection", features: [{ type: "Feature", geometry: shape, properties: {} }] } : EMPTY;
+    if (!mapReady) return;
+    map.getSource("picked").setData(onTop.picked);
+    if (!shape || !go) return;
+    const box = boxOf({ features: [{ geometry: shape }] }); if (!box) return;
+    rowsKeepUntil = Date.now() + 2500;
+    opening = false;
+    setTimeout(() => {
+      map.resize();
+      if (box[0][0] === box[1][0] && box[0][1] === box[1][1]) map.flyTo({ center: box[0], zoom: Math.max(map.getZoom(), 16) });
+      else map.fitBounds(box, { padding: mapPadding(60), maxZoom: 17 });
+    }, 0);
+  }
+  // A click on a row: the Map view, with that shape marked. Published, a
+  // row carries the shape's rectangle instead of the shape.
+  function pickRow(index) {
+    const b = rowsPage?.boxes?.[index];
+    const shape = rowsPage?.shapes?.[index] || (b ? { type: "Polygon", coordinates: [[[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]], [b[0], b[1]]]] } : null);
+    if (!shape) return;
+    picked = index;
+    setView("map");
+    showPicked(shape);
+    document.body.dataset.picked = String(index);
+  }
+
+  // ------------------------------------------------------------ the Overview
+  // Charts instead of the map. With no dataset opened: one tile per
+  // dataset, each with the one chart that says most about it. With a
+  // dataset opened: its key figures, up to six charts and the things to
+  // know. Which chart is drawn is the server's choice (the rules in
+  // website/profile.py); this part only gives each chart its words,
+  // its colours and its numbers.
+  const pct = share => (share >= 0.95 ? Math.round(share) : share > 0 ? "<1" : "0") + "%";
+  // The parts of a share chart: every value up to seven, else the six
+  // largest and "other" (the values themselves, never merged into groups).
+  function shareParts(row, p, column, most = 7) {
+    const kept = valuesOf(row.id, column), byCount = p.unit === "count";
+    const sizeOf = one => (byCount ? one.count : one.amount);
+    const list = kept.values.map(one => ({ value: one.value, size: sizeOf(one), label: valueName(row.id, column, one.value), colour: valueColour(row.id, column, one.value) }));
+    const empty = sizeOf(kept.empty);
+    const total = list.reduce((sum, one) => sum + one.size, 0) + empty || 1;
+    let parts = list;
+    if (list.length + (empty ? 1 : 0) > most) {
+      parts = list.slice(0, 6);
+      parts.push({ value: null, size: total - parts.reduce((sum, one) => sum + one.size, 0), label: t("other"), colour: colour("--c-other") });
+    } else if (empty) parts = [...list, { value: EMPTY_VALUE, size: empty, label: t("value_empty"), colour: colour("--c-empty") }];
+    return { parts: parts.filter(one => one.size > 0), total };
+  }
+  const shareLegend = (parts, total, text) => `<div class="clegend">${parts.map(one => `<i class="sw" style="background:${one.colour}${isPale(one.colour) ? `;box-shadow:inset 0 0 0 1px ${edgeOf(one.colour)}` : ""}"></i><span>${esc(one.label)}</span><span class="pc num">${esc(text(one, total))}</span>`).join("")}</div>`;
+  // One chart as a tile's content: { title, kindof, sub, body, note }.
+  function chartOf(kind, row, p) {
+    const column = p.colour_by, by = column ? lower(columnLabel(row.id, column)) : "";
+    const whole = fmtAmount(p.total, p.unit), where = areaWord();
+    const chart = nbCharts;
+    if (kind === "donut") {
+      const { parts, total } = shareParts(row, p, column);
+      return { title: t("ch_share"), kindof: t("ch_k_share") + " · " + t("ch_k_donut"), sub: t("ch_share_sub", { what: t("amount_" + p.unit), by }),
+               body: `<div class="chart" data-chart="donut">${chart.donut({ parts: parts.map(one => ({ value: one.size, colour: one.colour })), centre: fmt(Math.round(p.unit === "count" ? p.count : p.total)), under: p.unit === "count" ? "" : p.unit, label: t("ch_share") })}${shareLegend(parts, total, (one, sum) => pct(one.size / sum * 100))}</div>` };
+    }
+    if (kind === "treemap") {
+      const { parts } = shareParts(row, p, column);
+      return { title: t("ch_treemap"), kindof: t("ch_k_size") + " · " + t("ch_k_treemap"), sub: t("ch_by", { total: whole, area: where, by }),
+               body: `<div class="chart col" data-chart="treemap">${chart.treemap({ items: parts.map(one => ({ label: one.label, value: one.size, sub: fmtAmount(one.size, p.unit), colour: one.colour })), label: t("ch_treemap") })}</div>` };
+    }
+    if (kind === "waffle") {
+      const kept = valuesOf(row.id, column), unit = p.waffle.unit;
+      const list = [...kept.values, ...(kept.empty.count ? [{ value: EMPTY_VALUE, ...kept.empty }] : [])];
+      const parts = list.map(one => ({ squares: Math.round(one.count / unit), colour: valueColour(row.id, column, one.value), label: valueName(row.id, column, one.value), count: one.count }));
+      return { title: t("ch_waffle"), kindof: t("ch_k_count") + " · " + t("ch_k_waffle"), sub: t("ch_waffle_sub", { count: fmt(p.count), by }),
+               body: `<div class="chart col" data-chart="waffle">${chart.waffle({ parts, label: t("ch_waffle") })}<div class="clegend two">${parts.slice(0, 8).map(one => `<i class="sw" style="background:${one.colour}"></i><span>${esc(one.label)}</span><span class="pc num">${fmt(one.count)}</span>`).join("")}</div></div>`,
+               note: t("ch_waffle_note", { unit: fmt(unit) }) };
+    }
+    if (kind === "dates") {
+      const d = p.dates;
+      return { title: t("ch_dates"), kindof: t("ch_k_time") + " · " + t("ch_k_area"), sub: t("ch_dates_sub", { column: lower(columnLabel(row.id, d.column)) }),
+               body: `<div class="chart col" data-chart="dates">${chart.area({ years: d.years, peakLabel: t("ch_dates_peak", { count: fmt(d.peak.count), year: d.peak.year }), label: t("ch_dates") })}</div>` };
+    }
+    if (kind === "sizes") {
+      const names = SIZE_CLASSES[p.kind] || [], classes = p.size_classes;
+      const last = classes[classes.length - 1];
+      return { title: t("ch_sizes"), kindof: t("ch_k_spread") + " · " + t("ch_k_paired"), sub: t("ch_sizes_sub"),
+               body: `<div class="chart col" data-chart="sizes">${chart.paired({ rows: classes.map(one => ({ label: names[one.class] || "", pieces: one.pieces_share, amount: one.amount_share })), heads: [t("ch_share_pieces"), t(p.kind === "lines" ? "ch_share_length" : "ch_share_area")], colours: ["var(--c-other)", "var(--ok)"], label: t("ch_sizes") })}</div>`,
+               note: t("ch_sizes_note", { count: fmt(last.count), size: names[names.length - 1].replace(">", ""), share: pct(last.amount_share), what: t("amount_" + p.unit), median: fmtSize(p.median_size, p.kind) }) };
+    }
+    if (kind === "boxes") {
+      return { title: t("ch_boxes"), kindof: t("ch_k_spread") + " · " + t("ch_k_box"), sub: t("ch_boxes_sub"),
+               body: `<div class="chart col" data-chart="boxes">${chart.boxes({ rows: p.boxes.map(one => { const fill = valueColour(row.id, column, one.value); return { ...one, label: valueName(row.id, column, one.value), colour: fill, edge: isPale(fill) ? edgeOf(fill) : "none" }; }), tick: size => fmtSize(size, p.kind), label: t("ch_boxes") })}</div>`,
+               note: t("ch_boxes_note") };
+    }
+    if (kind === "holders") {
+      const h = p.holders, list = h.values.slice(0, 6), total = h.values.reduce((sum, one) => sum + one.amount, 0) || 1;
+      const tone = i => `color-mix(in srgb, var(--ok) ${Math.max(12, 100 - i * 19)}%, var(--raised))`;
+      const two = h.values.slice(0, 2).reduce((sum, one) => sum + one.amount, 0) / total * 100;
+      return { title: t("ch_holders"), kindof: t("ch_k_share") + " · " + t("ch_k_stacked"), sub: t("ch_holders_sub", { what: t("amount_" + p.unit), column: lower(columnLabel(row.id, h.column)) }),
+               body: `<div class="chart col" data-chart="holders" style="justify-content:flex-start"><div class="sharebar" style="margin:4px 0 6px;height:20px">${list.map((one, i) => `<i style="flex:${one.amount} 0 0;background:${tone(i)}"></i>`).join("")}</div>
+                 <div class="clegend">${list.map((one, i) => `<i class="sw" style="background:${tone(i)}"></i><code>${esc(one.value)}</code><span class="pc num">${esc(fmtAmount(one.amount, p.unit))}</span>`).join("")}</div></div>`,
+               note: h.values.length > 2 ? t("ch_holders_note", { share: pct(two) }) : "" };
+    }
+    if (kind === "places") {
+      const frame = p.places_scope === "frame";
+      return { title: t("ch_places"), kindof: t("ch_k_size") + " · " + t("ch_k_circles"), sub: frame ? t("places_frame", { count: fmt(p.frame.count), km: fmt((state.area?.buffer_metres || 0) / 1000) }) : t("places_inside", { area: where }),
+               body: `<div class="chart col" data-chart="places">${chart.circles({ items: p.places.map(one => ({ label: one.name, value: one.amount, sub: fmtAmount(one.amount, p.unit) })), colour: isProtection(row) ? `color-mix(in srgb, var(--ink) ${Math.round(number("--p-" + levelOf(row)) * 100 + 8)}%, var(--raised))` : markColour(row), label: t("ch_places") })}</div>` };
+    }
+    if (kind === "versions") {
+      // The change is said in the same whole numbers the points show.
+      const list = p.versions, change = Math.round(list[list.length - 1].amount) - Math.round(list[0].amount);
+      return { title: t("ch_versions"), kindof: t("ch_k_change") + " · " + t("ch_k_slope"), sub: t("ch_versions_sub", { unit: p.unit === "ha" ? t("unit_hectares") : p.unit, area: where }),
+               body: `<div class="chart col" data-chart="versions">${chart.slope({ points: list.map(one => ({ label: String(one.year || one.id), value: one.amount, text: fmt(Math.round(one.amount)) })), change: (change >= 0 ? "+" : "−") + fmtAmount(Math.abs(change), p.unit), up: change >= 0, label: t("ch_versions") })}</div>` };
+    }
+    if (kind === "ranked") {
+      const r = p.ranked;
+      return { title: capital(columnLabel(row.id, r.column)), kindof: t("ch_k_ranked"), sub: t("ch_ranked_sub", { count: fmt(r.different) }),
+               body: `<div class="chart col" data-chart="ranked">${chart.ranked({ items: r.top.map(one => ({ label: one.value, value: one.count, text: fmt(one.count) })) })}</div>` };
+    }
+    if (kind === "histogram") {
+      const h = p.numbers[p.histogram];
+      return { title: capital(columnLabel(row.id, p.histogram)), kindof: t("ch_k_spread") + " · " + t("ch_k_histogram"), sub: t("ch_histogram_sub"),
+               body: `<div class="chart col" data-chart="histogram">${chart.histogram({ edges: h.edges, counts: h.counts, tick: value => fmt(Math.round(value * 10) / 10), label: p.histogram })}</div>` };
+    }
+    return { title: title(row), kindof: "", sub: "", body: `<div class="chart col" data-chart="figure"><b class="serif" style="font-size:34px">${esc(p.unit === "count" ? fmt(p.count) : whole)}</b><span class="soft">${esc(t("fig_count", { area: where }))}</span></div>` };
+  }
+  const tile = (content, attributes = "") => `<div class="tile" ${attributes}><div class="th"><h3>${esc(content.title)}</h3><span class="kindof">${esc(content.kindof || "")}</span></div><p class="sub">${esc(content.sub || "")}</p>${content.body}${content.note ? `<p class="note">${esc(content.note)}</p>` : ""}</div>`;
+  // A sentence worth knowing: its numbers filled in, its values in the reader's language.
+  function thingText(row, p, thing) {
+    // A value in the middle of a sentence is written small ("Farm grassland and arable land").
+    const names = Object.fromEntries(Object.entries(thing.names || {}).map(([key, value], i) => [key, i ? lower(valueName(row.id, p.colour_by, value)) : valueName(row.id, p.colour_by, value)]));
+    const key = thing.key === "know_small_pieces" && p.kind === "lines" ? "know_small_pieces_lines" : thing.key === "know_old" && p.kind !== "areas" ? "know_old_other" : thing.key;
+    const text = t(key, { ...thing.values, ...names });
+    return capital(text);
+  }
+  function figureOf(row, p, figure) {
+    const where = areaWord(), km = fmt((state.area?.buffer_metres || 0) / 1000);
+    const what = { count: [fmt(figure.value), t("fig_count", { area: where })],
+                   total: [fmtAmount(figure.value, figure.unit), t("fig_total_" + p.kind)],
+                   median: [fmtSize(figure.value, p.kind), t("fig_median")],
+                   largest: [fmtAmount(figure.value, figure.unit), figure.of ? t("fig_largest_of", { value: lower(valueName(row.id, p.colour_by, figure.of)) }) : t("fig_largest")],
+                   old: [pct(figure.value), t(p.kind === "areas" ? "fig_old_area" : "fig_old", { year: figure.year })],
+                   inside: [fmtAmount(figure.value, figure.unit), t("fig_inside", { area: where })],
+                   frame: [fmtAmount(figure.value, figure.unit), t("fig_frame", { km })],
+                   frame_count: [fmt(figure.value), t("fig_frame_count", { km })],
+                   inside_count: [fmt(figure.value), t("fig_inside_count", { area: where })] }[figure.key];
+    return what ? `<div data-figure="${figure.key}"><b>${esc(what[0])}</b><span>${esc(what[1])}</span></div>` : "";
+  }
+  function renderOverview() {
+    const hero = $("hero"), row = rowOf(sel);
+    if (!row) {
+      // All data: one tile per dataset (versions of one dataset share a tile).
+      const all = listed();
+      const mine = faces(all.filter(one => harvested(one) && hasShapes(one)));
+      const account = all.filter(one => one.needs_account).length;
+      const not = all.filter(one => !harvested(one) && !one.needs_account).length;
+      const line = [t("ov_harvested", { count: fmt(all.filter(harvested).length) }), ...(CAN.change && account ? [t(account === 1 ? "ov_account_one" : "ov_account", { count: fmt(account) })] : []), ...(CAN.change ? [t("ov_not_fetched", { count: fmt(not) })] : [])].join(" · ");
+      const tiles = mine.map(one => {
+        const p = profileOf(one.id);
+        if (!p) return tile({ title: title(one), body: `<div class="chart col"><span class="soft">${esc(t("working_out"))}</span></div>` }, `role="button" tabindex="0" data-tile="${esc(one.id)}"`);
+        if (p.failed) return "";
+        const content = chartOf(p.main_chart, one, p);
+        const whole = p.protection && p.frame ? fmtAmount(p.total, p.unit) : fmtAmount(p.unit === "count" ? p.count : p.total, p.unit);
+        const sub = ["versions", "places", "waffle"].includes(p.main_chart) ? content.sub
+          : p.colour_by ? t("ch_by", { total: whole, area: areaWord(), by: lower(columnLabel(one.id, p.colour_by)) }) : t("fact_inside", { count: whole, area: areaWord() });
+        const name = p.main_chart === "versions" && versionsOf(one).length > 1 ? title(one).replace(/[\s,]*\b(19|20)\d\d\b/, "") : title(one);
+        return tile({ ...content, title: name, sub }, `role="button" tabindex="0" data-tile="${esc(one.id)}" data-main="${esc(p.main_chart)}"`);
+      }).join("");
+      hero.innerHTML = `<div class="herohead"><h1>${esc(t("ov_all", { area: areaWord() }))}</h1><span class="soft" id="ov-line">${esc(line)}</span></div>
+        <div class="herobody"><div class="tiles" id="tiles">${tiles || `<p class="empty">${esc(t("nothing_harvested"))}</p>`}</div></div>`;
+      document.body.dataset.overview = mine.every(one => profileOf(one.id)) ? "all" : "";
+      return;
+    }
+    const p = profileOf(row.id);
+    const head = `<div class="herohead"><button type="button" class="crumb" data-do="overview-all">${esc(t("ov_all_data"))} ›</button><h1>${esc(title(row))}</h1><span class="soft">${esc(t("ov_inside", { area: areaWord() }))}</span></div>`;
+    if (!hasShapes(row)) { hero.innerHTML = head + `<div class="herobody"><p class="empty">${esc(harvested(row) ? t("ov_no_shapes") : t("ov_not_fetched_one"))}</p></div>`; return; }
+    if (!p) { hero.innerHTML = head + `<div class="herobody"><p class="empty">${esc(t("working_out"))}</p></div>`; document.body.dataset.overview = ""; return; }
+    if (p.failed) { hero.innerHTML = head + `<div class="herobody"><p class="empty badtext">${esc(p.failed)}</p></div>`; return; }
+    // Six tiles at most: the things to know are the last one, when there are any.
+    const tiles = p.charts.slice(0, p.things.length ? 5 : 6).map(kind => tile(chartOf(kind, row, p), `data-chart-tile="${kind}"`)).join("");
+    const things = p.things.length ? tile({ title: t("things_to_know"), body: `<ul class="know" id="things">${p.things.map(thing => `<li data-thing="${thing.key}">${esc(thingText(row, p, thing))}</li>`).join("")}</ul>` }, 'data-chart-tile="things"') : "";
+    hero.innerHTML = head + `<div class="herobody"><div class="figures" id="figures" style="grid-template-columns:repeat(${Math.max(1, p.figures.length)},1fr)">${p.figures.map(figure => figureOf(row, p, figure)).join("")}</div>
+      <div class="tiles" id="tiles">${tiles}${things}</div></div>`;
+    document.body.dataset.overview = row.id;
+  }
+  function renderHero() {
+    if (!state?.collection || view === "map") return;
+    if (view === "table") renderTable(); else renderOverview();
+  }
+  function setView(name) {
+    view = mode === "analysis" ? "map" : name;
+    columnsMenu = false;
+    renderBar(); renderHero();
+    if (view === "map" && map) setTimeout(() => map.resize(), 0);
+  }
+  function setMode(name) {
+    if (name === "analysis" && !rows.some(row => row.analysis)) name = "data";
+    mode = name;
+    if (mode === "analysis") { view = "map"; ana = ana && rowOf(ana) ? ana : (rows.find(row => row.analysis) || {}).id || null; panel = null; }
+    showPicked(null);
+    if (popup) popup.remove();
+    renderAll();
+    if (mapReady) drawDatasets();
+    if (mode === "analysis" && ana && (!details[ana] || details[ana].language !== lang)) loadDetail(ana);
+  }
+  // Open a dataset in the Data tab (null: close the opened one).
+  async function openDataset(id) {
+    mode = "data"; panel = null; colourMenu = false; columnsMenu = false;
+    const row = id ? rowOf(id) : null;
+    sel = row ? row.id : null;
+    if (row) {
+      if (!isProtection(row)) shown.add(row.id);
+      if (!harvested(row) && !needsAttention(row)) showMore = true;
+      loadProfile(row.id);
+    }
+    showPicked(null);
+    renderAll();
+    if (mapReady) drawDatasets();
+    if (row && (!details[row.id] || details[row.id].language !== lang)) await loadDetail(row.id);
+  }
+
+  // ------------------------------------------------------------- the map
+  // Every map is drawn in the same six layers, bottom to top, so the map
+  // has an order of importance instead of everything competing:
+  //
+  //   1 base        the street map (basemap.js): grey, with blue water. A
+  //                 wash in the ground colour outside the study area, the
+  //                 bright paper of the study area inside.
+  //   2 protection  Natura 2000 and the nature network as grey paper
+  //   3 context     (not used since 0.14.0; kept so the order stays)
+  //   4 subject     the opened dataset or the chosen analysis in colour,
+  //                 and the other datasets whose eye is on, quieter; all
+  //                 drawn only inside the study area
+  //   5 outline     the study area's outline, the edge of Natura 2000 on
+  //                 top of the data, and whatever is selected
+  //   6 names       place and road names and the names of protected areas
+  //
+  // The order is kept by five empty, invisible layers (ANCHORS) that are
+  // added once per street map. Every layer of ours is added "before" the
+  // anchor of the group above its own, so it lands at the top of its
+  // group whenever it is added.
+  //
+  // When the street map or light/dark changes, the map gets a whole new
+  // style (setBase) and all of our layers are added again (onStyle).
+  // MapLibre only does that reliably when it is told not to compare the
+  // old and the new style ({ diff: false }).
+  let map = null, mapReady = false, popup = null;
+  const EMPTY = { type: "FeatureCollection", features: [] };
+  const drawn = new Map();       // dataset id -> its sources and layers on the map
+  let look = null;               // the look in use: the collection's own (state.style)
+  let base = null;               // the street map in use: what nbBasemap.build answered
+  let around = EMPTY;            // protected nature in and around the area (surroundings)
+  let aroundKey = null;          // which surroundings "around" holds
+  const onTop = { picked: EMPTY, removed: EMPTY };   // what the small sources hold, to put back after a new style
+  // A dataset with more shapes than the map gets at once is drawn from a
+  // tile file the app makes (website/drawing.py): key -> the file's address.
+  const tiled = new Map(), waitingTiles = new Set(), noTiles = new Set();
+  const tileKey = id => (rowOf(id)?.analysis ? `${id}|${profile}` : id);
+  // The letter shapes are kept with the app. A range of letters the app
+  // does not have (a rare sign) must not stop a map piece from drawing,
+  // so a missing file is answered as "no letters" (the "nbfont" protocol).
+  const GLYPHS = "nbfont://" + new URL("vendor/fonts/", document.baseURI).href + "{fontstack}/{range}.pbf";
+  // The first view is the area itself; the buffer around it is context.
+  const outlineBox = () => {
+    const outlines = state?.area?.outlines || {};
+    return (outlines.core && boxOf(outlines.core)) || (outlines.with_buffer ? boxOf(outlines.with_buffer) : null);
+  };
+  // The area's name in a sentence: its parts' names, without their codes
+  // ("Assen (GM0106)" -> "Assen"). An area drawn in a file of one's own has
+  // no name but the file's: the collection's name stands for it.
+  const areaName = () => [...new Set((state?.area?.parts || []).map(part => part.name || (part.kind === "file" ? state?.collection?.name : String(part.label || "").replace(/\s*\([A-Z]{2}\d+\)$/, ""))).filter(Boolean))].join(" + ");
+  // A shape, or a piece of one, lies inside the area (nb_inside 1) or in
+  // the buffer around it (0). A subject is drawn inside only: the
+  // surroundings are a frame, not a second map. No mark counts as inside.
+  const INSIDE = ["==", ["coalesce", ["get", "nb_inside"], 1], 1];
+  function boxOf(collection) {
+    let west = 180, south = 90, east = -180, north = -90;
+    const walk = c => { if (typeof c[0] === "number") { west = Math.min(west, c[0]); east = Math.max(east, c[0]); south = Math.min(south, c[1]); north = Math.max(north, c[1]); } else c.forEach(walk); };
+    for (const feature of collection.features || []) if (feature.geometry) walk(feature.geometry.coordinates);
+    return west <= east ? [[west, south], [east, north]] : null;
+  }
+  // Room kept free around what the map is fitted to: 30 px, plus what the
+  // cards cover. The left card floats over the map's left side and the
+  // row of cards over its top, so the study area is fitted (and centred)
+  // in the part of the map that can be seen beside and below them.
+  function mapPadding(free = 30) {
+    const room = { top: free, bottom: free, left: free, right: free };
+    const left = $("left").getBoundingClientRect(), top = $("top").getBoundingClientRect();
+    const wide = window.innerWidth, high = window.innerHeight;
+    if (left.width && left.height && left.width < wide * 0.7) room.left += left.right;
+    else if (left.height && left.top > high * 0.3) room.bottom += high - left.top;
+    if (top.height) room.top += top.bottom;
+    return room;
+  }
+  // Everything outside the study area as one shape: the whole world with the area cut out.
+  function outsideOf(core) {
+    const holes = [];
+    for (const feature of core?.features || []) {
+      const shape = feature.geometry; if (!shape) continue;
+      for (const polygon of shape.type === "Polygon" ? [shape.coordinates] : shape.type === "MultiPolygon" ? shape.coordinates : []) holes.push(polygon[0]);
+    }
+    if (!holes.length) return EMPTY;
+    return { type: "FeatureCollection", features: [{ type: "Feature", properties: {}, geometry: { type: "Polygon", coordinates: [[[-180, -85], [180, -85], [180, 85], [-180, 85], [-180, -85]], ...holes] } }] };
+  }
+  // What the street map is built from (basemap.js): its kind, the theme's colours, light or dark.
+  const baseLook = () => ({
+    kind: look.street_map.kind, strength: look.street_map.strength, aerialStrength: look.street_map.aerial_strength,
+    aerialTiles: look.street_map.aerial_tiles, ownTiles: state?.basemap, ownAttribution: state?.basemap_attribution,
+    dark: theme() === "dark", ground: colour("--map"), ink: colour("--ink"), water: colour("--base-water"), glyphs: GLYPHS });
+  async function startMap() {
+    if (map || typeof maplibregl === "undefined") return;
+    // A tile file (a published dataset, or one the app made) is read in pieces; this teaches the map how.
+    if (typeof pmtiles !== "undefined") maplibregl.addProtocol("pmtiles", new pmtiles.Protocol().tile);
+    maplibregl.addProtocol("nbfont", async request => {
+      const answer = await fetch(request.url.slice("nbfont://".length)).catch(() => null);
+      return { data: answer && answer.ok ? await answer.arrayBuffer() : new ArrayBuffer(0) };
+    });
+    try { await nbBasemap.load(); } catch (error) { look.street_map.kind = "own"; }
+    if (map) return;
+    base = nbBasemap.build(baseLook());
+    map = new maplibregl.Map({ container: "map", attributionControl: false, center: [6.56, 52.99], zoom: 10, style: base.style });
+    // Every new style (the first one, and each change of street map or light/dark).
+    let first = true;
+    map.on("style.load", () => { onStyle(first); first = false; });
+    map.on("moveend", () => { fetchShapes(); rowsFollowMap(); });
+    // While nobody has moved the map it shows the opening view, and keeps
+    // showing it when the window is resized: the study area is fitted again.
+    map.on("movestart", event => { if (event.originalEvent) opening = false; });
+    new ResizeObserver(() => { map.resize(); if (opening && mapReady) fitArea(); }).observe($("map"));
+    // One click handler for every dataset: the top shape under the click.
+    map.on("click", event => {
+      const layers = [...drawn.values()].flatMap(kept => kept.clickable || []).filter(id => map.getLayer(id));
+      const found = layers.length ? map.queryRenderedFeatures(event.point, { layers }) : [];
+      const of = found.length && [...drawn].find(([, kept]) => kept.layers.includes(found[0].layer.id));
+      if (of) showFeature(of[0], { features: found, lngLat: event.lngLat });
+    });
+    map.on("mousemove", event => {
+      const layers = [...drawn.values()].flatMap(kept => kept.clickable || []).filter(id => map.getLayer(id));
+      map.getCanvas().style.cursor = layers.length && map.queryRenderedFeatures(event.point, { layers }).length ? "pointer" : "";
+    });
+    // A tile or picture that did not come: the map draws what it has. What
+    // the map said is kept, for tests and for anyone looking in the console.
+    window.naturebaseMap = map; window.naturebaseMapSaid = [];
+    map.on("error", event => { window.naturebaseMapSaid.push(String(event?.error?.message || event?.error || "error")); });
+    map.on("idle", baseNote);
+  }
+  // The street map could not be loaded: the map shows its ground colour
+  // and the data, and says so. (Told from the map's own list of pieces:
+  // a piece that failed and none that came.)
+  function baseNote() {
+    let failed = false;
+    try {
+      for (const id of base.sources) {
+        const pieces = Object.values(map.style.sourceCaches[id]?._tiles || {});
+        if (pieces.some(piece => piece.state === "loaded")) { failed = false; break; }
+        if (pieces.some(piece => piece.state === "errored")) failed = true;
+      }
+    } catch (error) { failed = false; }
+    $("basenote").hidden = !failed;
+    $("basenote").textContent = failed ? t("base_failed") : "";
+    $("map").dataset.base = failed ? "failed" : "ok";      // a mark for tests
+  }
+  // A new street map, scheme or light/dark: the map gets a new style, and
+  // onStyle adds our layers to it again.
+  function setBase() {
+    if (!map) return;
+    mapReady = false;
+    base = nbBasemap.build(baseLook());
+    map.setStyle(base.style, { diff: false });
+  }
+  const recolour = setBase;      // the map's colours are real values, read from the theme again
+  const strengthOf = (on, share) => (on ? share / 100 : 0);
+  // "Always" and "never" as MapLibre filters. (Written with "literal",
+  // because MapLibre reads ["==", word, word] as its older kind of filter.)
+  const ALWAYS = ["==", ["literal", 1], 1], NEVER = ["==", ["literal", 1], 0];
+  const when = condition => (condition ? ALWAYS : NEVER);
+  // The grey of protection: the ink at a low strength; inside the study area a share of that.
+  const greyOf = name => { const inside = number(name) * look.protection.inside_strength / 100; return ["case", ["==", ["get", "inside"], 1], inside, number(name)]; };
+  // Which protection is shown: a level whose eye is on (the rows under
+  // "Protected nature" in the left card).
+  const levelShown = level => when(!protOff.has(level));
+  const shownAround = () => ["in", ["get", "level"], ["literal", ["strict", "network"].filter(level => !protOff.has(level))]];
+  function onStyle(fit) {
+    const top = base.names[0];        // the street map's first name layer, when it has names of its own
+    const add = (layer, before = top) => map.addLayer(layer, before);
+    const anchor = id => add({ id, type: "background", layout: { visibility: "none" } });
+    const ground = colour("--map"), text = colour("--ink");
+    for (const name of ["area-core", "area-outside", "around", "draft", "removed", "picked"]) map.addSource(name, { type: "geojson", data: EMPTY });
+    // 1 base: the two calming layers over the street map
+    add({ id: "calm-outside", type: "fill", source: "area-outside", paint: { "fill-color": ground, "fill-opacity": strengthOf(look.street_map.calm_outside, look.street_map.calm_outside_strength) } });
+    add({ id: "paper-inside", type: "fill", source: "area-core", paint: { "fill-color": colour("--area"), "fill-opacity": strengthOf(look.street_map.calm_inside, look.street_map.calm_strength) } });
+    // 2 protection: the nature network, and Natura 2000 on top of it (darker means stricter)
+    anchor("nb-protection");
+    for (const [level, width] of [["network", 0.6], ["strict", 0.8]]) {
+      const which = ["all", ["==", ["get", "kind"], "protection"], ["==", ["get", "level"], level], levelShown(level)];
+      add({ id: `prot-${level}`, type: "fill", source: "around", filter: which, paint: { "fill-color": text, "fill-opacity": greyOf(`--p-${level}`), "fill-antialias": false } });
+      add({ id: `prot-${level}-edge`, type: "line", source: "around", filter: which, paint: { "line-color": text, "line-width": width, "line-opacity": greyOf(`--p-${level}-edge`) } });
+    }
+    // 3 context: the large nature areas outside, in the colours of the same kinds inside
+    anchor("nb-context");
+    add({ id: "context-nature", type: "fill", source: "around", filter: ["all", ["==", ["get", "kind"], "nature"], when(look.surroundings.kind === "protection_and_landscape")],
+          paint: { "fill-color": ["match", ["get", "nature"], "forest", colour("--v-forest"), "heath_marsh", colour("--v-heath_marsh"), colour("--v-grassland")], "fill-opacity": look.surroundings.landscape_strength / 100, "fill-antialias": false } });
+    // 4 subject: pictures (a map service) at the bottom, shapes above them; drawDatasets fills it
+    anchor("nb-subject");
+    anchor("nb-subject-shapes");
+    // 5 outline: Natura 2000's edge on top of the data, the study area's outline, what is selected
+    anchor("nb-outline");
+    const strictInside = ["all", ["==", ["get", "kind"], "protection"], ["==", ["get", "level"], "strict"], ["==", ["get", "inside"], 1], levelShown("strict")];
+    add({ id: "prot-strict-top-halo", type: "line", source: "around", filter: strictInside, paint: { "line-color": ground, "line-width": 6.2, "line-opacity": 0.6 } });
+    add({ id: "prot-strict-top", type: "line", source: "around", filter: strictInside, paint: { "line-color": text, "line-width": 1.2, "line-opacity": 0.7 } });
+    add({ id: "outline-halo", type: "line", source: "area-core", paint: { "line-color": ground, "line-width": 7.6, "line-opacity": 0.85 } });
+    add({ id: "outline", type: "line", source: "area-core", paint: { "line-color": text, "line-width": 1.6 } });
+    const select = colour("--select");
+    add({ id: "draft-ring", type: "fill", source: "draft", filter: ["==", ["get", "part"], "buffer"], paint: { "fill-color": select, "fill-opacity": 0.15 } });
+    add({ id: "draft-halo", type: "line", source: "draft", filter: ["==", ["get", "part"], "outline"], paint: { "line-color": ground, "line-width": 7 } });
+    add({ id: "draft-line", type: "line", source: "draft", filter: ["==", ["get", "part"], "outline"], paint: { "line-color": select, "line-width": 3, "line-dasharray": [2, 1.5] } });
+    add({ id: "removed-area", type: "line", source: "removed", filter: ["!=", ["geometry-type"], "Point"], paint: { "line-color": colour("--bad"), "line-width": 1.4, "line-dasharray": [1, 1] } });
+    add({ id: "removed-point", type: "circle", source: "removed", filter: ["==", ["geometry-type"], "Point"], paint: { "circle-radius": 3.5, "circle-color": colour("--raised"), "circle-stroke-color": colour("--bad"), "circle-stroke-width": 1.6 } });
+    // The row picked in the Rows table, or a clicked shape: the text colour with a halo, never the accent.
+    add({ id: "picked-fill", type: "fill", source: "picked", filter: ["==", ["geometry-type"], "Polygon"], paint: { "fill-color": select, "fill-opacity": 0.15 } });
+    add({ id: "picked-halo", type: "line", source: "picked", filter: ["!=", ["geometry-type"], "Point"], paint: { "line-color": ground, "line-width": 7 } });
+    add({ id: "picked-line", type: "line", source: "picked", filter: ["!=", ["geometry-type"], "Point"], paint: { "line-color": select, "line-width": 3 } });
+    add({ id: "picked-point", type: "circle", source: "picked", filter: ["==", ["geometry-type"], "Point"], paint: { "circle-radius": 9, "circle-color": "rgba(0,0,0,0)", "circle-stroke-color": select, "circle-stroke-width": 3 } });
+    // 6 names: the street map's own names lie above this anchor already; the names of protected areas go on the very top
+    anchor("nb-names");
+    const bold = { "text-font": ["literal", ["Liberation Sans Bold"]] }, small = { "text-font": ["literal", ["Liberation Sans Regular"]], "font-scale": 11 / 13 };
+    const official = t("prot_network_official");
+    map.addLayer({ id: "prot-labels", type: "symbol", source: "around",
+      filter: ["all", ["==", ["get", "kind"], "label"], when(look.protection.labels), shownAround()],
+      layout: { "text-field": ["case", ["==", ["get", "level"], "strict"],
+                                ["format", ["get", "name"], bold, "\n", {}, t("prot_strict_kind"), small],
+                                ["format", t("prot_network"), bold, ...(official && official !== "prot_network_official" ? ["\n", {}, official, small] : [])]],
+                "text-size": 13, "text-font": ["Liberation Sans Bold"], "text-line-height": 1.15, "text-max-width": 12, "text-allow-overlap": true, "text-ignore-placement": false },
+      paint: { "text-color": text, "text-halo-color": ground, "text-halo-width": 3 } });
+    mapReady = true;
+    $("map").dataset.base = "ok";
+    $("map").dataset.style = `${theme()} ${look.street_map.kind}`;   // a mark for tests
+    $("attribution").textContent = Object.values(base.style.sources).map(source => source.attribution).filter(Boolean).join(" · ");
+    map.getSource("picked").setData(onTop.picked);
+    map.getSource("removed").setData(onTop.removed);
+    map.getSource("around").setData(around);
+    if (preview?.shapes) map.getSource("draft").setData(preview.shapes);
+    drawArea(fit);
+    drawn.clear();
+    drawDatasets();
+  }
+  // An eye of protection was switched: the layers stay, their filters change.
+  function repaint() {
+    if (!mapReady) return;
+    for (const level of ["network", "strict"]) {
+      const which = ["all", ["==", ["get", "kind"], "protection"], ["==", ["get", "level"], level], levelShown(level)];
+      map.setFilter(`prot-${level}`, which); map.setFilter(`prot-${level}-edge`, which);
+    }
+    const strictInside = ["all", ["==", ["get", "kind"], "protection"], ["==", ["get", "level"], "strict"], ["==", ["get", "inside"], 1], levelShown("strict")];
+    map.setFilter("prot-strict-top", strictInside); map.setFilter("prot-strict-top-halo", strictInside);
+    map.setFilter("prot-labels", ["all", ["==", ["get", "kind"], "label"], when(look.protection.labels), shownAround()]);
+  }
+  // Protected nature in and around the study area (the server's
+  // surroundings file; published: a saved file). Fetched again only when
+  // what it must hold changes.
+  async function loadAround() {
+    const landscape = look.surroundings.kind === "protection_and_landscape";
+    const wanted = look.protection.show || look.surroundings.kind !== "none";
+    const key = !wanted ? "none" : `${landscape ? look.surroundings.smallest_area : 0} ${state?.stamp || ""}`;
+    if (key === aroundKey) return;
+    aroundKey = key;
+    let found = EMPTY;
+    if (wanted) {
+      try { found = await ask("/surroundings", landscape ? { landscape: "yes", smallest: look.surroundings.smallest_area } : {}); }
+      catch (error) { found = EMPTY; }
+    }
+    if (key !== aroundKey) return;           // another one was asked for meanwhile
+    around = found;
+    if (mapReady) map.getSource("around").setData(around);
+  }
+  let opening = true;            // is the map still on its opening view (nobody moved it)?
+  function fitArea() {
+    const box = outlineBox();
+    if (box) map.fitBounds(box, { padding: mapPadding(), duration: 0 });
+  }
+  function drawArea(fit) {
+    if (!mapReady) return;
+    const outlines = state?.area?.outlines || {};
+    map.getSource("area-core").setData(outlines.core || EMPTY);
+    map.getSource("area-outside").setData(outsideOf(outlines.core));
+    if (fit) { opening = true; fitArea(); }
+  }
+  function drawDraft() {
+    if (!mapReady) return;
+    map.getSource("draft").setData(preview?.shapes || EMPTY);
+    if (preview?.shapes) { const box = boxOf(preview.shapes); if (box) { opening = false; map.fitBounds(box, { padding: mapPadding(), duration: 300 }); } }
+  }
+  // What is drawn. Data: the datasets whose eye is on, the opened one last
+  // (so it lies on top). A protection dataset is the grey frame already;
+  // it is drawn as a subject only while it is the opened one. Analysis:
+  // the chosen analysis, and nothing of the Data tab.
+  function onMap() {
+    if (mode === "analysis") return ana && rowOf(ana) ? [ana] : [];
+    const eyes = [...shown].filter(id => id !== sel && rowOf(id) && !isProtection(rowOf(id)));
+    const open = sel && rowOf(sel) && (isProtection(rowOf(sel)) ? eyeOn(rowOf(sel)) : shown.has(sel)) ? [sel] : [];
+    return [...eyes, ...open];
+  }
+  function removeDataset(id) {
+    const kept = drawn.get(id); if (!kept) return;
+    for (const layer of kept.layers) if (map.getLayer(layer)) map.removeLayer(layer);
+    if (map.getSource(kept.source)) map.removeSource(kept.source);
+    drawn.delete(id);
+  }
+  // How a dataset is painted:
+  //   fill, edge   a colour, or a "match" that gives every value its own;
+  //                a pale fill has an edge colour, the others have none
+  //   solid        how solid its areas are: 1 for a dataset coloured by a
+  //                column or a class, 0.85 for one colour, 0.15 for a plan
+  // A dataset is coloured by one of its own columns, with the colours of
+  // value_labels.csv (valueColour); an analysis by its classes.
+  const clear = "rgba(0, 0, 0, 0)";
+  // The edge of a pale kind is 0.6 px. Seen from far away a dataset is thousands of
+  // small shapes (public green is mostly strips along streets), and their edges
+  // together would paint the whole town in the edge colour. So the edge fades in
+  // while zooming in: none at zoom 11.5, in full from zoom 13.5.
+  const edgeFade = ["interpolate", ["linear"], ["zoom"], 11.5, 0, 13.5, 1];
+  function paintOf(row) {
+    const style = styleOf(row.id);
+    if (style) {
+      const fill = ["match", ["to-string", ["get", style.column]], ...style.groups.flatMap(group => [group.values, groupColour(style, group.id)]), colour("--v-other")];
+      const pale = style.groups.filter(group => hasToken(tokenOf(style, group.id) + "-edge"));
+      const edge = pale.length ? ["match", ["to-string", ["get", style.column]], ...pale.flatMap(group => [group.values, colour(tokenOf(style, group.id) + "-edge")]), clear] : null;
+      return { fill, edge, edgeWidth: 0.6, edgeFade, solid: 1, line: fill };
+    }
+    const role = row.role || "subject";
+    const column = colourColumn(row.id), p = profileOf(row.id);
+    if (column && p && isNumberColumn(row.id, column)) {
+      // A number: five steps of equal counts, sand to brown, every area with the edge.
+      const cuts = p.numbers[column].breaks, first = 5 - cuts.length;
+      const fill = ["step", ["to-number", ["get", column], cuts[0]], colour(`--n-${first}`), ...cuts.flatMap((cut, i) => [cut, colour(`--n-${first + i + 1}`)])];
+      return { fill, edge: colour("--n-edge"), edgeWidth: 0.6, edgeFade, solid: 1, line: fill };
+    }
+    if (column && p && p.columns[column]) {
+      const values = p.columns[column].values.map(one => one.value);
+      const what = ["to-string", ["get", column]];
+      const pairs = values.map(value => [value, valueColour(row.id, column, value)]);
+      const fill = ["match", what, ...pairs.flatMap(pair => pair), EMPTY_VALUE, colour("--c-empty"), colour("--c-other")];
+      const pale = [...pairs.filter(([, fill]) => isPale(fill)).map(([value, fill]) => [value, edgeOf(fill)]), ...(isPale(colour("--c-empty")) ? [[EMPTY_VALUE, colour("--c-empty-edge")]] : [])];
+      const edge = pale.length ? ["match", what, ...pale.flatMap(pair => pair), clear] : null;
+      return { fill, edge, edgeWidth: 0.6, edgeFade, solid: 1, line: fill };
+    }
+    if (role.startsWith("protection")) {
+      // A protection dataset opened as the subject: its grey at full strength, with its edge.
+      const level = role === "protection_strict" ? "strict" : "network";
+      const grey = nbBasemap.written(nbBasemap.mixed(nbBasemap.parse(colour("--area")), nbBasemap.parse(colour("--ink")), number(`--p-${level}`)));
+      const line = nbBasemap.written(nbBasemap.mixed(nbBasemap.parse(colour("--area")), nbBasemap.parse(colour("--ink")), number(`--p-${level}-edge`)));
+      return { fill: grey, edge: line, edgeWidth: level === "strict" ? 0.8 : 0.6, solid: 1, line };
+    }
+    const one = markColour(row);
+    if (role === "outline") return { fill: clear, edge: one, edgeWidth: 1.4, solid: 1, line: one, everywhere: true };
+    return row.group === "plans" ? { fill: one, edge: one, edgeWidth: 1.5, solid: 0.15, line: one } : { fill: one, edge: one, edgeWidth: 1, solid: 0.85, line: one };
+  }
+  // The subject is drawn in full and the others quieter. With no dataset
+  // opened there is no subject to give way to: all are drawn in full.
+  const isFocus = id => id === subject() || (mode === "data" && !sel);
+  // What a dataset's paint depends on: when this changes it is drawn again.
+  const paintKey = id => `${colourColumn(id) || ""}|${profileOf(id) ? "p" : ""}`;
+  function drawDatasets() {
+    if (!mapReady) return;
+    const wanted = onMap();
+    // The chosen one is drawn in full; any other kept on the map is drawn
+    // quieter (45%, no edge). When the choice changes, both are drawn again.
+    const tilesOf = id => (FILES ? (rowOf(id).tiles ? new URL(rowOf(id).tiles, document.baseURI).href : null) : (tiled.get(tileKey(id)) || null));
+    for (const [id, kept] of [...drawn]) if (!wanted.includes(id) || kept.focus !== isFocus(id) || kept.tiles !== tilesOf(id) || kept.paint !== paintKey(id)) removeDataset(id);
+    for (const id of wanted) {
+      if (drawn.has(id)) continue;
+      const row = rowOf(id), source = `ds-${id}`, focus = isFocus(id);
+      const tiles = tilesOf(id);
+      if (row.kind === "view") {
+        // A map service is shown as a picture, at the bottom of the subject group (its tiles pass through naturebase's server).
+        const layers = (details[id]?.layers) || [];
+        if (!layers.length) { drawn.set(id, { source, layers: [], focus, tiles, paint: paintKey(id) }); continue; }
+        const address = layers[layers.length - 1].tiles;
+        map.addSource(source, { type: "raster", tiles: [address.startsWith("/") ? location.origin + address : address], tileSize: 256 });
+        map.addLayer({ id: `${source}-photo`, type: "raster", source, paint: { "raster-opacity": focus ? 1 : 0.45 } }, "nb-subject-shapes");
+        drawn.set(id, { source, layers: [`${source}-photo`], focus, tiles, paint: paintKey(id) });
+        continue;
+      }
+      // The shapes come as GeoJSON (the app: what is in view), or from a
+      // tile file with one layer, "data" (published; or the app's own file
+      // for a dataset too large to send).
+      const from = tiles ? { source, "source-layer": "data" } : { source };
+      if (FILES && !tiles) { drawn.set(id, { source, layers: [], focus, tiles, paint: paintKey(id) }); continue; }
+      if (tiles) map.addSource(source, { type: "vector", url: "pmtiles://" + tiles });
+      else map.addSource(source, { type: "geojson", data: EMPTY });
+      const paint = paintOf(row), quiet = focus ? 1 : 0.45, dataset = { dataset: id };
+      const inside = kind => ["all", ["==", ["geometry-type"], kind], ...(paint.everywhere ? [] : [INSIDE]), ...(paint.where ? [paint.where] : [])];
+      const layers = [`${source}-fill`, `${source}-edge`, `${source}-line`, `${source}-point`];
+      // Under the outline's anchor: the border, the selection and the names stay on top.
+      map.addLayer({ id: layers[0], type: "fill", ...from, metadata: dataset, filter: inside("Polygon"), paint: { "fill-color": paint.fill, "fill-opacity": paint.solid * quiet } }, "nb-outline");
+      map.addLayer({ id: layers[1], type: "line", ...from, metadata: dataset, filter: inside("Polygon"), paint: { "line-color": paint.edge || "rgba(0, 0, 0, 0)", "line-width": paint.edgeWidth, "line-opacity": focus && paint.edge ? (paint.edgeFade || 1) : 0 } }, "nb-outline");
+      map.addLayer({ id: layers[2], type: "line", ...from, metadata: dataset, filter: inside("LineString"), paint: { "line-color": paint.line, "line-width": 2, "line-opacity": quiet } }, "nb-outline");
+      map.addLayer({ id: layers[3], type: "circle", ...from, metadata: dataset, filter: inside("Point"), paint: { "circle-color": paint.line, "circle-radius": 4.2, "circle-opacity": quiet, "circle-stroke-color": colour("--paper"), "circle-stroke-width": 1, "circle-stroke-opacity": quiet } }, "nb-outline");
+      drawn.set(id, { source, layers, clickable: layers, focus, tiles, paint: paintKey(id) });
+    }
+    // In the order they are wanted: the subject last, so it lies on top
+    // whichever was added first.
+    for (const id of wanted) for (const layer of drawn.get(id)?.layers || []) if (map.getLayer(layer)) map.moveLayer(layer, "nb-outline");
+    $("map").dataset.drawn = [...drawn.keys()].join(" ");      // a mark for tests
+    fetchShapes();
+  }
+  // A dataset whose shapes in view did not all fit: ask for its tile file,
+  // and switch to it when it is ready (the server makes it in the background).
+  function wantTiles(id) {
+    const key = tileKey(id);
+    if (FILES || tiled.has(key) || waitingTiles.has(key) || noTiles.has(key)) return;
+    waitingTiles.add(key);
+    const again = async () => {
+      let told = null;
+      try { told = await ask("/drawing", about(id)); } catch (error) { told = { failed: error.message }; }
+      if (told.ready) {
+        waitingTiles.delete(key);
+        tiled.set(key, new URL("/api/viewer/drawing/file/" + told.file, location.origin).href);
+        $("map").dataset.tiled = [...tiled.keys()].join(" ");       // a mark for tests
+        if (mapReady && onMap().includes(id)) drawDatasets();
+      } else if (told.failed) { waitingTiles.delete(key); noTiles.add(key); }
+      else setTimeout(again, 2500);
+    };
+    again();
+  }
+  let shapeAsk = 0, cutCount = 0;
+  async function fetchShapes() {
+    if (!mapReady || FILES) return;      // published: the map fetches its own tiles
+    const asked = ++shapeAsk, bounds = map.getBounds();
+    const box = [bounds.getWest(), bounds.getSouth(), bounds.getEast(), bounds.getNorth()].map(v => v.toFixed(5)).join(",");
+    let cut = false;
+    for (const id of onMap()) {
+      const row = rowOf(id);
+      if (!row || !row.tables.length || ["raster", "view", "table", ""].includes(row.kind)) continue;
+      if (drawn.get(id)?.tiles) continue;      // drawn from its tile file: nothing to fetch
+      try {
+        const found = await ask("/shapes", { ...about(id), box });
+        if (asked !== shapeAsk) return;
+        if (map.getSource(`ds-${id}`) && !drawn.get(id)?.tiles) map.getSource(`ds-${id}`).setData(found);
+        if (found.cut) wantTiles(id);
+        cut = cut || found.cut;
+      } catch (error) { /* the legend says what cannot be drawn */ }
+    }
+    cutCount = cut ? 5000 : 0;
+    $("mapnote").hidden = !cut;
+    // While the whole dataset is being prepared the note says so; when that failed, it says to zoom in.
+    const waiting = onMap().some(id => waitingTiles.has(tileKey(id)));
+    $("mapnote").textContent = cut ? t(waiting ? "map_cut_wait" : "map_cut", { count: fmt(5000) }) : "";
+  }
+  function showFeature(id, event) {
+    const feature = event.features && event.features[0]; if (!feature) return;
+    const labels = Object.fromEntries((details[id]?.columns || []).map(c => [c.column_name, c[`label_${lang}`] || c.label_en || c.column_name]));
+    const analysis = rowOf(id)?.analysis;
+    // An analysis: the class and its reasons in words come first, the numbers behind them under it.
+    const said = feature.properties || {};
+    const why = analysis && said.class ? `<p class="why"><b>${esc(t("hq_class_" + said.class))}</b>: ${esc(said["reasons_" + lang] || said.reasons_en || "")}</p>` : "";
+    const yesNo = value => (value === true || value === "true" ? t("hq_yes") : value === false || value === "false" ? t("hq_no") : String(value).slice(0, 200));
+    const cells = Object.entries(said).filter(([k, v]) => v !== null && v !== "" && k !== "nb_inside" && k !== "mvt_id" && !(analysis && (k.startsWith("reasons_") || k === "class")))
+      .map(([k, v]) => `<tr><td class="soft">${esc(labels[k] || k)}</td><td>${esc(analysis ? yesNo(v) : String(v).slice(0, 200))}</td></tr>`).join("");
+    // The column that numbers a dataset's rows; an analysis numbers its green areas.
+    const key = analysis ? "patch_id" : "feature_id";
+    const fid = said[key];
+    // The pop-up never grows taller than half the map, so MapLibre can
+    // always place it above or below the click without cutting it off.
+    const box = map.getContainer();
+    box.style.setProperty("--popup-room", Math.max(140, Math.floor(box.clientHeight / 2) - 34) + "px");
+    if (popup) popup.remove();
+    popup = new maplibregl.Popup({ maxWidth: Math.max(220, Math.min(380, box.clientWidth - 40)) + "px" }).setLngLat(event.lngLat)
+      .setHTML(`<div class="pophead"><b>${esc(title(rowOf(id)))}</b>${!analysis && fid !== undefined && fid !== null ? `<button type="button" data-feature-rows="${esc(fid)}" data-feature-of="${esc(id)}">${esc(t("popup_in_rows"))}</button>` : ""}</div>${why}<table>${cells}</table>`).addTo(map);
+  }
+  async function toggleRemoved(id) {
+    if (!mapReady) return;
+    if (removedOf === id) { removedOf = null; onTop.removed = EMPTY; map.getSource("removed").setData(EMPTY); }
+    else {
+      removedOf = id;
+      let found = EMPTY;
+      try { found = await ask("/removed", { id }); onTop.removed = found; if (mapReady) map.getSource("removed").setData(found); } catch (error) { removedOf = null; }
+      // Show the study area and every removed feature together.
+      const boxes = [outlineBox(), boxOf(found)].filter(Boolean);
+      opening = false;
+      if (boxes.length) map.fitBounds([[Math.min(...boxes.map(b => b[0][0])), Math.min(...boxes.map(b => b[0][1]))],
+                                       [Math.max(...boxes.map(b => b[1][0])), Math.max(...boxes.map(b => b[1][1]))]], { padding: mapPadding(), duration: 300 });
+    }
+    closeSheet();
+  }
+
+
+  // ------------------------------------------------------------ the sheets
+  // A sheet is a card in the middle of the screen, over everything. All
+  // that used to be a page or a panel of its own opens as one: About a
+  // dataset, the accounts, the map's look, Publish, Share, Settings, the
+  // Guide, starting or opening a collection, what an analysis can't tell.
+  // One sheet at a time; Escape or its cross closes it.
+  const closeButton = () => `<button type="button" class="icon x" data-do="sheet-close" aria-label="${esc(t("close"))}" title="${esc(t("close"))}">${ICON.close}</button>`;
+  function openSheet(name, values = {}) {
+    sheet = { name, ...values };
+    $("sheet").hidden = false;
+    $("sheetbody").className = "card" + (["guide", "about", "settings", "collection"].includes(name) ? " wide" : "");
+    $("sheetbody").scrollTop = 0;
+    renderSheet();
+    document.body.dataset.sheet = name;
+    const first = $("sheetbody").querySelector("[data-do=sheet-close]"); if (first) first.focus();
+  }
+  function closeSheet() {
+    // Without a collection there is nothing behind the setup: it stays.
+    if (sheet?.name === "collection" && !state?.collection) return;
+    sheet = null; $("sheet").hidden = true; delete document.body.dataset.sheet;
+  }
+  function renderSheet() {
+    if (!sheet) return;
+    const draw = { about: renderAbout, accounts: renderAccounts, look: renderLook, publish: renderPublish, settings: renderSettings,
+                   collection: renderCollection, guide: renderGuide, limits: renderLimits }[sheet.name];
+    if (draw) draw();
+  }
+
+  // About a dataset: what the catalogue and the harvester know about it.
+  const kindWord = kind => kind ? t("kind_" + kind) : "–";
+  function renderAbout() {
+    const row = rowOf(sheet.id); if (!row) return closeSheet();
+    const detail = details[row.id];
+    // Published: no Read more or History, and Cleaning only when there are numbers.
+    const tabs = ["about", "columns", "cleaning", "docs", "history"].filter(key => CAN[key] !== false && (key !== "cleaning" || CAN.change || !detail || detail.audit));
+    if (!tabs.includes(tab)) tab = "about";
+    let body = `<p class="soft">${esc(t("loading"))}</p>`;
+    if (detail) body = ({ about: aboutTab, columns: columnsTab, cleaning: cleaningTab, docs: docsTab, history: historyTab })[tab](row, detail);
+    $("sheetbody").innerHTML = `${closeButton()}<h2 id="sheet-title">${esc(title(row))}</h2><p class="soft" style="margin-top:-6px">${esc(row[`title_${other()}`] || "")}</p>
+      <div class="tabs" role="tablist">${tabs.map(key => `<button type="button" role="tab" data-tab="${key}" aria-selected="${tab === key}">${esc(t(key))}</button>`).join("")}</div><div id="aboutbody">${body}</div>`;
+  }
   function aboutTab(row, d) {
     const notices = [];
     if (row.needs_account) notices.push(`<div class="notice">${esc(t("needs_account", { name: "GBIF" }))}<br><button type="button" data-do="open-accounts">${esc(t("open_accounts"))}</button></div>`);
@@ -727,7 +1607,7 @@
       <dl class="facts">${facts.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join("")}</dl>
       <div class="acts">${canUpdate ? `<button type="button" class="main" data-do="update-one">${esc(t("update_one"))}</button><button type="button" data-do="check-one">${esc(t("check_one"))}</button>` : ""}
         ${CAN.change && row.state === "harvested" ? `<button type="button" data-do="clean-one">${esc(t("clean_one"))}</button>` : ""}
-        ${download}<button type="button" data-do="pin">${esc(shown.has(row.id) ? t("take_off_map") : t("show_on_map"))}</button></div>
+        ${download}</div>
       ${CAN.change && row.shareable ? `<label class="check"><input type="checkbox" data-relevant="${esc(row.id)}" ${row.relevant ? "checked" : ""}><span><b style="font-weight:500">${esc(t("relevant"))}</b><br><span class="soft small">${esc(t("relevant_hint"))}</span></span></label>` : ""}`;
   }
   function columnsTab(row, d) {
@@ -750,101 +1630,6 @@
     if (changed.length) text += `<h3>${esc(t("changed"))}</h3><table><tbody>${changed.map(r => `<tr><td>${esc(label(r))}</td><td class="num">${fmt(r.count)}</td></tr>`).join("")}</tbody></table>`;
     if (a.sightings) text += `<p class="soft small">${esc(t("sightings_note", { count: fmt(a.sightings.count), more: fmt(a.sightings.more_than_clean) }))}</p>`;
     return text;
-  }
-  // The Rows table: the chosen dataset's clean table, a page of 100 rows at
-  // a time (/rows). The database searches, sorts and keeps only what is in
-  // the map's view; the page never holds more than one page. The same
-  // table shows in the card and, opened wide, in place of the map.
-  function rowsTab(row, d, wide = false) {
-    rowsFor(row.id);
-    if (!rowsPage && !rowsLoading) loadRows();
-    const q = rowsQuery;
-    return `<div class="rows-tools">
-        <input type="search" class="rows-q" value="${esc(q.search)}" placeholder="${esc(t("rows_search"))}" aria-label="${esc(t("rows_search"))}">
-        <label><input type="checkbox" data-rows-view ${q.inView ? "checked" : ""}><span>${esc(t("rows_in_view"))}</span></label>
-        <button type="button" data-do="${wide ? "rows-narrow" : "rows-wide"}">${esc(wide ? t("rows_back") : t("rows_wide"))}</button>
-      </div><div class="rows-body">${rowsBody()}</div>`;
-  }
-  function rowsBody() {
-    const p = rowsPage, q = rowsQuery;
-    if (!p || p.id !== q.id) return `<p class="soft">${esc(t("loading"))}</p>`;
-    if (p.problem) return `<p class="badtext">${esc(p.problem)}</p>`;
-    if (!p.columns.length) return `<p class="soft">${esc(t("rows_none"))}</p>`;
-    const labels = Object.fromEntries((details[p.id]?.columns || []).map(c => [c.column_name, c["label_" + lang] || c.label_en || c.column_name]));
-    const to = p.offset + p.rows.length;
-    const nav = `<div class="rows-nav"><span class="soft small">${esc(p.total ? t("rows_range", { from: fmt(p.offset + 1), to: fmt(to), total: fmt(p.total) }) : t("rows_found_none"))}</span><span class="grow"></span>
-      <button type="button" data-do="rows-prev" ${p.offset <= 0 ? "disabled" : ""}>‹ ${esc(t("rows_previous"))}</button><button type="button" data-do="rows-next" ${to >= p.total ? "disabled" : ""}>${esc(t("rows_next"))} ›</button></div>`;
-    const note = q.feature !== ""
-      ? `<div class="notice info small">${esc(t("rows_one_feature"))} <button type="button" data-do="rows-all">${esc(t("rows_show_all"))}</button></div>`
-      : `<p class="soft small">${esc(p.has_shape ? t("rows_hint") : t("rows_no_shapes"))}</p>`;
-    const head = p.columns.map(n => {
-      const sorted = q.sort === n ? (q.desc ? " ↓" : " ↑") : "";
-      const label = labels[n] || n;
-      return `<th><button type="button" class="sort" data-sort="${esc(n)}"${sorted ? ` aria-sort="${q.desc ? "descending" : "ascending"}"` : ""}>${esc(label)}${sorted}${label !== n ? `<small>${esc(n)}</small>` : ""}</button></th>`;
-    }).join("");
-    const cell = v => { const text = v === null || v === undefined ? "" : String(v); return `<td${text.length > 28 ? ` title="${esc(text.slice(0, 2000))}"` : ""}>${esc(text.slice(0, 200))}</td>`; };
-    const body = p.rows.map((r, i) => `<tr${i === picked ? ' class="picked"' : ""}${p.has_shape && p.shapes[i] ? ` data-pick="${i}"` : ""}>${r.map(cell).join("")}</tr>`).join("");
-    return note + nav + `<div class="rows-scroll"><table class="rows"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>` + (p.rows.length > 20 ? nav : "");
-  }
-  let rowsQuery = { id: null, offset: 0, search: "", sort: "", desc: false, inView: false, feature: "" };
-  let rowsPage = null;        // the last /rows answer, for rowsQuery.id
-  let rowsAsked = 0, rowsLoading = false, rowsTimer = null;
-  let picked = null;          // the row (on this page) shown on the map
-  let rowsKeepUntil = 0;      // a move made by picking a row does not reload the rows
-  // A new dataset starts on its first page, unsearched; "only in the map view" stays.
-  function rowsFor(id) {
-    if (rowsQuery.id === id) return;
-    rowsQuery = { id, offset: 0, search: "", sort: "", desc: false, inView: rowsQuery.inView, feature: "" };
-    rowsPage = null; picked = null; showPicked(null);
-  }
-  const rowsShowing = () => view === "rows" || (view === "map" && !panel && tab === "rows");
-  const rowsHost = () => (view === "rows" ? $("tbl") : $("card"));
-  function paintRows() { const body = rowsHost().querySelector(".rows-body"); if (body) body.innerHTML = rowsBody(); }
-  async function loadRows() {
-    const q = rowsQuery; if (!q.id) return;
-    const asked = ++rowsAsked; rowsLoading = true;
-    const values = { ...about(q.id), offset: q.offset };
-    if (q.search) values.search = q.search;
-    if (q.sort) { values.sort = q.sort; if (q.desc) values.desc = 1; }
-    if (q.feature !== "") values.feature = q.feature;
-    else if (q.inView && mapReady) { const b = map.getBounds(); values.box = [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()].map(v => v.toFixed(5)).join(","); }
-    let answer;
-    try { answer = await ask("/rows", values); } catch (error) { answer = { problem: error.message }; }
-    if (asked !== rowsAsked) return;
-    rowsLoading = false;
-    rowsPage = { ...answer, id: q.id };
-    picked = null;
-    if (q.feature !== "" && answer.rows && answer.rows.length === 1 && answer.shapes?.[0]) { picked = 0; showPicked(answer.shapes[0], false); }
-    paintRows();
-    const scroller = rowsHost().querySelector(".rows-scroll"); if (scroller) scroller.scrollTop = 0;
-  }
-  function rowsFollowMap() {
-    if (Date.now() < rowsKeepUntil || !rowsQuery.inView || rowsQuery.feature !== "" || !rowsShowing()) return;
-    rowsQuery.offset = 0; loadRows();
-  }
-  // A row on the map: drawn over everything, and the map goes to it.
-  function showPicked(shape, go = true) {
-    if (!mapReady) return;
-    map.getSource("picked").setData(shape ? { type: "FeatureCollection", features: [{ type: "Feature", geometry: shape, properties: {} }] } : EMPTY);
-    if (!shape || !go) return;
-    const box = boxOf({ features: [{ geometry: shape }] }); if (!box) return;
-    rowsKeepUntil = Date.now() + 2500;
-    setTimeout(() => {
-      map.resize();
-      if (box[0][0] === box[1][0] && box[0][1] === box[1][1]) map.flyTo({ center: box[0], zoom: Math.max(map.getZoom(), 16) });
-      else map.fitBounds(box, { padding: 60, maxZoom: 17 });
-    }, 0);
-  }
-  function pickRow(index) {
-    const shape = rowsPage?.shapes?.[index]; if (!shape) return;
-    picked = index;
-    if (view === "rows") { view = "map"; tab = "rows"; renderAll(); } else paintRows();
-    showPicked(shape);
-  }
-  function renderWideRows() {
-    const row = rowOf(sel);
-    if (!row) { $("tbl").innerHTML = ""; return; }
-    $("tbl").innerHTML = `<h2 class="wide">${esc(title(row))}</h2><p class="soft other">${esc(title(row, other()))}</p>${rowsTab(row, details[sel] || {}, true)}`;
   }
   // A small reader for the README files the harvester writes: headings,
   // lists, tables, code and links. Everything is escaped first.
@@ -931,9 +1716,11 @@
   function previewSoon() {
     clearTimeout(previewTimer);
     previewTimer = setTimeout(async () => {
+      if (!draft) return;                  // the panel was closed meanwhile
       if (!draft.parts.length) { preview = null; drawDraft(); renderArea(); return; }
       try { preview = await send("/area/preview", { parts: draft.parts, buffer: draft.buffer }); }
       catch (error) { preview = null; if ($("areaerr")) $("areaerr").textContent = error.message; return; }
+      if (!draft) { preview = null; return; }
       drawDraft();
       const focus = document.activeElement?.id;
       renderArea();
@@ -953,13 +1740,12 @@
   // ------------------------------------------------------------ accounts
   let accounts = null;
   async function openAccounts() {
-    panel = "accounts"; view = "map";
-    renderAll();
+    openSheet("accounts");
     try { accounts = await ask("/accounts"); } catch (error) { accounts = []; }
-    renderCard();
+    if (sheet?.name === "accounts") renderSheet();
   }
   function renderAccounts() {
-    $("card").innerHTML = `<h2>${esc(t("accounts_title"))}</h2><p class="soft">${esc(t("accounts_hint"))}</p>
+    $("sheetbody").innerHTML = `${closeButton()}<h2 id="sheet-title">${esc(t("accounts_title"))}</h2><p class="soft">${esc(t("accounts_hint"))}</p>
       ${(accounts || []).map(account => `<div class="account"><div style="display:flex;justify-content:space-between;gap:8px"><b>${esc(account.name)}</b>
         <span class="${account.complete ? "good" : "badtext"} small">${esc(account.complete ? t("account_complete") : t("account_incomplete"))}</span></div>
         <p class="soft small" style="margin:4px 0 0">${esc(t("used_by"))}: ${account.datasets.map(d => esc(d.title)).join(", ") || "–"}</p>
@@ -967,33 +1753,14 @@
           <span class="soft small"> ${esc(key.set ? `${t("key_set")} (${key.shown})` : t("key_not_set"))}</span>
           <p class="soft small" style="margin:2px 0">${esc(key.about)} ${linked(key.where)}</p>
           <div class="pair"><input type="${key.secret ? "password" : "text"}" id="key-${esc(key.name)}" autocomplete="off"><button type="button" data-save-key="${esc(key.name)}">${esc(t("save"))}</button></div></div>`).join("")}
-        <div class="acts"><button type="button" data-test-account="${esc(account.id)}">${esc(t("test"))}</button></div><p class="small" id="test-${esc(account.id)}"></p></div>`).join("")}
-      <div class="acts"><button type="button" data-do="close-panel">${esc(t("close"))}</button></div>`;
-  }
-
-  // ---------------------------------------------------------- the table
-  function renderTable() {
-    if (!CAN.change) {
-      // Published: every dataset is there and up to date; who made it and under which licence matters more.
-      $("tbl").innerHTML = `<div class="scroll"><table><thead><tr><th>${esc(t("t_dataset"))}</th><th>${esc(t("t_theme"))}</th><th class="num">${esc(t("features"))}</th><th>${esc(t("updated"))}</th><th>${esc(t("t_source"))}</th></tr></thead><tbody>
-        ${rows.filter(visible).map(row => `<tr data-id="${esc(row.id)}" style="cursor:pointer"><td>${esc(title(row))}<br><span class="soft small">${esc(title(row, other()))}</span></td>
-          <td>${esc(groupWord(row.group))}<br><span class="soft small">${esc(row.scope === "national" || !row.scope ? t("national") : row.scope)}</span></td>
-          <td class="num">${row.count === null ? "–" : fmt(row.count)}</td><td class="num">${esc(day(row.date).slice(0, 10))}</td>
-          <td>${esc(row.owner || "–")}<br><span class="soft small">${esc(row.licence || "")}</span></td></tr>`).join("")}</tbody></table></div>`;
-      return;
-    }
-    $("tbl").innerHTML = `<div class="scroll"><table><thead><tr><th>${esc(t("t_dataset"))}</th><th>${esc(t("t_theme"))}</th><th>${esc(t("t_state"))}</th><th class="num">${esc(t("features"))}</th><th>${esc(t("updated"))}</th><th>${esc(t("filter_relevant"))}</th></tr></thead><tbody>
-      ${rows.filter(visible).map(row => `<tr data-id="${esc(row.id)}" style="cursor:pointer"><td>${esc(title(row))}<br><span class="soft small">${esc(title(row, other()))}</span></td>
-        <td>${esc(groupWord(row.group))}<br><span class="soft small">${esc(row.scope === "national" ? t("national") : row.scope)}</span></td>
-        <td><span class="dot ${esc(row.state)}"></span>${esc(stateWord(row.state))} ${flagOf(row, false)}<br><span class="soft small">${esc(row["explanation_" + lang])}</span></td>
-        <td class="num">${row.count === null ? "–" : fmt(row.count)}</td><td class="num">${esc(day(row.date))}</td><td>${row.shareable ? (row.relevant ? "✓" : "–") : ""}</td></tr>`).join("")}</tbody></table></div>`;
+        <div class="acts"><button type="button" data-test-account="${esc(account.id)}">${esc(t("test"))}</button></div><p class="small" id="test-${esc(account.id)}"></p></div>`).join("")}`;
   }
 
   // ------------------------------------------------------- the share dialog
   function openShare() {
     const can = rows.filter(row => row.shareable);
     if (!can.length) { stripMessage(t("share_nothing")); return; }
-    $("sharebody").innerHTML = `<h2 id="share-title">${esc(t("share_title"))}</h2><p class="soft">${esc(t("share_hint"))}</p>
+    $("sheetbody").innerHTML = `<h2 id="sheet-title">${esc(t("share_title"))}</h2><p class="soft">${esc(t("share_hint"))}</p>
       <p class="small soft">${esc(t("share_relevant_note"))}</p>
       <div class="acts" style="margin-top:4px"><button type="button" data-share-all="1">${esc(t("select_all"))}</button><button type="button" data-share-all="0">${esc(t("select_none"))}</button></div>
       <div class="ticks">${can.map(row => `<label><input type="checkbox" data-share="${esc(row.id)}" ${row.relevant ? "checked" : ""}><span class="grow">${esc(title(row))}</span><span class="soft small num">${row.count === null ? "" : fmt(row.count)}</span></label>`).join("")}</div>
@@ -1002,8 +1769,8 @@
       <p>${esc(t("share_file"))}: <code>${esc(state.exports_folder)}</code></p>
       <p class="small badtext" id="share-err"></p>
       <div class="acts"><button type="button" class="main" data-do="share-now">${esc(t("share_do"))}</button><button type="button" data-do="share-cancel">${esc(t("cancel"))}</button></div>`;
-    $("sharesheet").hidden = false;
-    $("sharebody").querySelector("[data-do=share-now]").focus();
+    sheet = { name: "static" }; $("sheetbody").className = "card"; $("sheet").hidden = false;
+    $("sheetbody").querySelector("[data-do=share-now]").focus();
   }
   async function shareNow() {
     const boxes = [...document.querySelectorAll("[data-share]")];
@@ -1016,7 +1783,7 @@
         if (row && row.relevant !== box.checked) { await send("/relevant", { id: row.id, on: box.checked }); row.relevant = box.checked; }
       }
       await startAction("/share", { ids, raw: $("share-raw").checked });
-      $("sharesheet").hidden = true;
+      closeSheet();
     } catch (error) { $("share-err").textContent = error.message; }
   }
 
@@ -1029,30 +1796,205 @@
   function openSetup() {
     const install = state?.install || "";
     const code = text => `<pre class="cmd"><code>${esc(text)}</code></pre>`;
-    $("sharebody").innerHTML = `<h2 id="share-title">${esc(t("setup_title"))}</h2>
+    $("sheetbody").innerHTML = `<h2 id="sheet-title">${esc(t("setup_title"))}</h2>
       <p>${esc(t("setup_text"))}</p><p class="soft">${esc(t("setup_private"))}</p>
       <ol class="steps"><li>${esc(t("setup_step_install"))}${install ? code(install) : `<br><span class="soft">${esc(t("setup_install_ask"))}</span>`}</li>
         <li>${esc(t("setup_step_start"))}${code("naturebase site")}<span class="soft small">${esc(t("setup_not_found"))}</span></li>
         <li>${esc(t("setup_step_open"))}<br><a class="button main" id="open-app" href="${APP_ADDRESS}" target="_blank" rel="noopener">${esc(t("setup_open"))}</a><br><span class="soft small">${esc(t("setup_open_hint"))}</span></li></ol>
       <div class="acts"><button type="button" data-do="share-cancel">${esc(t("close"))}</button></div>`;
-    $("sharesheet").hidden = false;
-    $("sharebody").querySelector("[data-do=share-cancel]").focus();
+    sheet = { name: "static" }; $("sheetbody").className = "card"; $("sheet").hidden = false;
+    $("sheetbody").querySelector("[data-do=share-cancel]").focus();
   }
   // "How this fits your work": what is true of the app today, for someone
   // deciding whether they could use it. "Open source" is only said when
   // the website's maker switched it on ([site] open_source in publish.toml).
   function openFit() {
     const points = ["fit_gpkg", "fit_postgis", "fit_own", "fit_card", ...(state?.open_source ? ["fit_open_source"] : [])];
-    $("sharebody").innerHTML = `<h2 id="share-title">${esc(t("fit_title"))}</h2><p>${esc(t("fit_text"))}</p>
+    $("sheetbody").innerHTML = `<h2 id="sheet-title">${esc(t("fit_title"))}</h2><p>${esc(t("fit_text"))}</p>
       <ul class="fits">${points.map(key => `<li>${esc(t(key))}</li>`).join("")}</ul>
       <div class="acts"><button type="button" class="main" data-do="share-cancel">${esc(t("close"))}</button></div>`;
-    $("sharesheet").hidden = false;
-    $("sharebody").querySelector("[data-do=share-cancel]").focus();
+    sheet = { name: "static" }; $("sheetbody").className = "card"; $("sheet").hidden = false;
+    $("sheetbody").querySelector("[data-do=share-cancel]").focus();
+  }
+
+  // The map's look: the two choices that are still a choice (style.toml).
+  async function saveLook(change) {
+    const wanted = { street_map: { kind: look.street_map.kind }, protection: { labels: look.protection.labels } };
+    if (change.kind) wanted.street_map.kind = change.kind;
+    if (change.labels !== undefined) wanted.protection.labels = change.labels;
+    try {
+      const told = await send("/style", { style: wanted });
+      state.style = told.style; lastStamp = told.stamp;
+      const before = look.street_map.kind;
+      look = JSON.parse(JSON.stringify(told.style));
+      if (look.street_map.kind !== before) setBase(); else repaint();
+      sheet.said = t("look_saved", { file: told.file });
+    } catch (error) { sheet.said = error.message; }
+    renderSheet();
+  }
+  function renderLook() {
+    const own = state.own_basemap, kind = look.street_map.kind;
+    const pick = name => `<label class="radio"><input type="radio" name="street" value="${name}" data-look-kind="${name}" ${kind === name ? "checked" : ""} ${own ? "disabled" : ""}><span><b>${esc(t("look_" + name))}</b><small>${esc(t("look_" + name + "_about"))}</small></span></label>`;
+    $("sheetbody").innerHTML = `${closeButton()}<h2 id="sheet-title">${esc(t("menu_look"))}</h2><p class="soft">${esc(t("look_intro"))}</p>
+      <h3>${esc(t("look_street"))}</h3>${["grey", "pdok", "aerial"].map(pick).join("")}
+      ${own ? `<p class="notice">${esc(t("look_own"))}</p>` : ""}
+      <h3>${esc(t("look_protection"))}</h3>
+      <label class="radio"><input type="checkbox" data-look-labels ${look.protection.labels ? "checked" : ""}><span><b>${esc(t("look_labels"))}</b><small>${esc(t("look_labels_about"))}</small></span></label>
+      <p class="small soft" id="look-said" aria-live="polite">${esc(sheet.said || "")}</p>`;
+  }
+
+  // Publish: the public part of the collection as a website folder.
+  async function openPublish() {
+    openSheet("publish", { told: null, folder: remembered("nb-publish-folder", "") });
+    try { sheet.told = await ask("/publish"); } catch (error) { sheet.told = { listed: [], problem: error.message, file: "publish.toml" }; }
+    if (sheet?.name === "publish") renderSheet();
+  }
+  function renderPublish() {
+    const told = sheet.told;
+    $("sheetbody").innerHTML = `${closeButton()}<h2 id="sheet-title">${esc(t("menu_publish"))}</h2><p class="soft">${esc(t("publish_intro"))}</p>
+      ${!told ? `<p class="soft">${esc(t("loading"))}</p>` : told.problem ? `<p class="notice warn" id="publish-problem">${esc(told.problem)}</p>`
+        : `<h3>${esc(t("publish_list", { file: told.file }))}</h3><ul id="publish-list">${told.listed.map(one => `<li>${esc(one.title)}</li>`).join("")}</ul>
+           <h3><label for="publish-folder">${esc(t("publish_folder"))}</label></h3><input type="text" id="publish-folder" autocomplete="off" value="${esc(sheet.folder || "")}" placeholder="${esc(t("publish_folder_hint"))}">
+           <p class="small soft">${esc(t("publish_note"))}</p><p class="small badtext" id="publish-err"></p>
+           <div class="acts"><button type="button" class="main" data-do="publish-now">${esc(t("publish_do"))}</button></div>`}`;
+  }
+
+  // What an analysis can't tell, and the rule it follows.
+  function renderLimits() {
+    const d = details[ana] || {};
+    $("sheetbody").innerHTML = `${closeButton()}<h2 id="sheet-title">${esc(t("hq_cant_tell"))}</h2>
+      <ul id="hq-limits">${(d.limits || []).map(line => `<li>${esc(line)}</li>`).join("")}</ul>
+      <h3>${esc(t("hq_h_choices"))}</h3><ul id="hq-rule">${(d.rule || []).map(line => `<li>${esc(line)}</li>`).join("")}</ul>
+      ${d.about ? `<p class="soft">${esc(d.about)}</p>` : ""}`;
+  }
+
+  // Settings: where the collection is kept, its keys, its language.
+  async function openSettings() {
+    openSheet("settings", { told: null, home: null });
+    try { sheet.told = await site("/settings"); sheet.home = state.collection ? await site("/home") : null; } catch (error) { sheet.problem = error.message; }
+    if (sheet?.name === "settings") renderSheet();
+  }
+  function renderSettings() {
+    const told = sheet.told;
+    if (!told) { $("sheetbody").innerHTML = `${closeButton()}<h2 id="sheet-title">${esc(t("menu_settings"))}</h2><p class="${sheet.problem ? "badtext" : "soft"}">${esc(sheet.problem || t("loading"))}</p>`; return; }
+    const actions = sheet.home ? sheet.home.parts.flatMap(one => one.actions) : [];
+    const button = (id, className = "") => { const action = actions.find(one => one.id === id); return action ? `<button type="button" class="${className}" data-run="${esc(id)}" title="${esc(action.command)}">${esc(action.label)}</button>` : ""; };
+    let html = `${closeButton()}<h2 id="sheet-title">${esc(t("menu_settings"))}</h2><p class="soft">${esc(ts("settings_about"))}</p><p class="notice warn" id="settings-problem" ${sheet.problem ? "" : "hidden"}>${esc(sheet.problem || "")}</p>`;
+    if (told.collection) {
+      const storage = told.storage, otherKind = storage.other;
+      html += `<div class="setbox" id="settings-collection"><h3 style="margin-top:0">${esc(ts("settings_collection"))}</h3>
+          <dl class="facts"><dt>${esc(ts("glance_collection"))}</dt><dd>${esc(told.collection.name)}</dd><dt>${esc(ts("collection_folder"))}</dt><dd><code>${esc(told.collection.folder)}</code></dd></dl></div>
+        <div class="setbox" id="settings-storage"><h3 style="margin-top:0">${esc(ts("settings_storage"))}</h3><p class="soft">${esc(ts("settings_storage_about"))}</p>
+          <dl class="facts"><dt>${esc(ts("settings_storage_kind"))}</dt><dd><b>${esc(ts("storage_" + storage.kind))}</b> <span class="flag ${storage.ready ? "" : "warn"}">${esc(storage.ready ? ts("storage_ready") : ts("storage_not_ready"))}</span></dd>
+            ${storage.kind === "postgis" ? `<dt>${esc(ts("settings_storage_where"))}</dt><dd><code>${esc(String(storage.where).replace(/^PostGIS[:,]?\s*/i, ""))}</code></dd>` : ""}
+            ${storage.problem ? `<dt></dt><dd class="badtext">${esc(storage.problem)}</dd>` : ""}
+            <dt>${esc(ts("settings_storage_file"))}</dt><dd><code>${esc(storage.gpkg_path)}</code> ${storage.gpkg_exists ? "" : `<span class="soft">(${esc(ts("not_made_yet"))})</span>`}</dd></dl>
+          <p class="soft small">${esc(ts("settings_copy_about", { kind: ts("storage_" + otherKind) }))}</p>
+          <div class="acts">${button("storage_copy_" + otherKind)}<button type="button" data-setting="storage_type" data-value="${esc(otherKind)}">${esc(ts("settings_use_other", { kind: ts("storage_" + otherKind) }))}</button>${button("upgrade")}</div></div>
+        ${told.database.needed ? `<div class="setbox" id="settings-database"><h3 style="margin-top:0">${esc(ts("settings_database"))}</h3><p class="soft">${esc(ts("settings_database_about"))}</p>
+          <dl class="facts"><dt>${esc(ts("settings_database_state"))}</dt><dd><span class="flag ${told.database.running ? "" : "warn"}">${esc(told.database.running ? ts("database_running") : ts("database_not_running"))}</span></dd>
+            <dt>${esc(ts("settings_database_tool"))}</dt><dd>${told.database.tool ? esc(told.database.tool) : esc(ts("no_container_tool"))}</dd></dl>
+          <div class="acts">${button("database_start")}${button("database_stop")}</div></div>` : ""}
+        <div class="setbox" id="settings-keys"><h3 style="margin-top:0">${esc(ts("settings_keys"))}</h3><p class="soft">${esc(ts("settings_keys_about", { file: told.keys_file }))}</p>
+          ${told.keys.map(key => `<div class="key" data-key="${esc(key.name)}"><b>${esc(key.label)}</b> <span class="flag ${key.set ? "" : "warn"}">${esc(key.set ? ts("key_set") : ts("key_not_set"))}</span> <code>${esc(key.shown)}</code>
+            <p class="soft small" style="margin:2px 0 4px">${esc(key.about)} ${linked(key.where)}</p>
+            <div class="pair"><input type="${key.secret ? "password" : "text"}" id="set-key-${esc(key.name)}" placeholder="${esc(ts("key_new_value"))}" autocomplete="off" aria-label="${esc(key.label)}"><button type="button" data-set-key="${esc(key.name)}">${esc(ts("save"))}</button></div></div>`).join("")}</div>
+        <div class="setbox" id="settings-language"><h3 style="margin-top:0">${esc(ts("settings_language"))}</h3><p class="soft">${esc(ts("settings_language_about"))}</p>
+          <select id="collection-language" style="width:auto">${told.languages.map(code => `<option value="${code}"${code === told.collection.language ? " selected" : ""}>${code === "nl" ? "Nederlands" : "English"}</option>`).join("")}</select></div>`;
+    }
+    const app = told.app_settings;
+    html += `<div class="setbox" id="settings-app"><h3 style="margin-top:0">${esc(ts("settings_app"))}</h3><p class="soft">${esc(ts("settings_app_about"))}</p>
+      <dl class="facts"><dt>${esc(ts("settings_app_folder"))}</dt><dd><code>${esc(app.folder)}</code></dd><dt>${esc(ts("settings_app_in_use"))}</dt><dd><code>${esc(app.in_use)}</code></dd></dl>
+      ${app.can_move ? `<p class="notice">${esc(ts("settings_app_old", { file: app.old }))}</p><button type="button" data-setting="move_app_settings">${esc(ts("settings_app_move"))}</button>` : ""}
+      <p class="soft small" id="app-version">naturebase ${esc(siteConfig?.app_version || "")}</p></div>`;
+    $("sheetbody").innerHTML = html;
+  }
+  async function changeSetting2(name, body) {
+    sheet.problem = "";
+    try { await site("/settings/" + name, body); sheet.told = await site("/settings"); await reload(false); }
+    catch (error) { sheet.problem = error.message; }
+    if (sheet?.name === "settings") renderSheet();
+  }
+
+  // Open another collection, or start a new one (the first-run setup).
+  async function openCollection() {
+    openSheet("collection", { setup: null });
+    try { sheet.setup = await site("/setup"); } catch (error) { sheet.problem = error.message; }
+    if (sheet?.name === "collection") renderSheet();
+  }
+  function renderCollection() {
+    const setup = sheet.setup, has = !!state?.collection;
+    if (!setup) { $("sheetbody").innerHTML = `${has ? closeButton() : ""}<h2 id="sheet-title">${esc(ts("setup_title"))}</h2><p class="${sheet.problem ? "badtext" : "soft"}">${esc(sheet.problem || t("loading"))}</p>`; return; }
+    const storageChoice = prefix => ["gpkg", "postgis"].map(kind => `<label class="radio" style="padding:4px 2px"><input type="radio" name="${prefix}-storage" value="${kind}" ${kind === "gpkg" ? "checked" : ""}><span>${esc(ts("storage_" + kind))}<small>${esc(ts("setup_storage_" + kind))}</small></span></label>`).join("");
+    $("sheetbody").innerHTML = `${has ? closeButton() : ""}<h2 id="sheet-title">${esc(has ? t("menu_collection") : ts("setup_title"))}</h2><p class="soft">${esc(ts("setup_about"))}</p>
+      <p class="notice warn" id="setup-problem" ${sheet.problem ? "" : "hidden"}>${esc(sheet.problem || "")}</p>
+      <div class="tiles" style="grid-template-columns:repeat(auto-fit,minmax(250px,1fr))">
+        <form class="setbox" id="setup-open" style="margin:0"><h3 style="margin-top:0">${esc(ts("setup_open"))}</h3><p class="soft small">${esc(ts("setup_open_about"))}</p>
+          <div class="formgrid"><label>${esc(ts("setup_folder"))}<input type="text" name="folder" required placeholder="${esc(setup.parent)}/…" autocomplete="off"></label></div>
+          <button class="main" type="submit">${esc(ts("setup_open_do"))}</button>
+          ${setup.recent.length ? `<p class="soft small" style="margin-top:12px">${esc(ts("setup_recent"))}</p><div class="acts" style="margin-top:4px">${setup.recent.map(one => `<button type="button" data-open-folder="${esc(one.folder)}" title="${esc(one.folder)}">${esc(one.name)}</button>`).join("")}</div>` : ""}</form>
+        <form class="setbox" id="setup-example" style="margin:0"><h3 style="margin-top:0">${esc(ts("setup_example"))}</h3><p class="soft small">${esc(ts("setup_example_about"))}</p>
+          <div class="formgrid"><label>${esc(ts("setup_name"))}<input type="text" name="name" required value="assen-example" autocomplete="off"></label>
+            <label>${esc(ts("setup_parent"))}<input type="text" name="parent" value="${esc(setup.parent)}" autocomplete="off"></label></div>
+          ${storageChoice("example")}<button class="main" type="submit" style="margin-top:8px">${esc(ts("setup_example_do"))}</button></form>
+        <form class="setbox" id="setup-new" style="margin:0"><h3 style="margin-top:0">${esc(ts("setup_new"))}</h3><p class="soft small">${esc(ts("setup_new_about"))}</p>
+          <div class="formgrid"><label>${esc(ts("setup_name"))}<input type="text" name="name" required value="my-collection" autocomplete="off"></label>
+            <label>${esc(ts("setup_parent"))}<input type="text" name="parent" value="${esc(setup.parent)}" autocomplete="off"></label>
+            <label>${esc(ts("setup_code"))}<input type="text" name="municipality_code" placeholder="GM0106" autocomplete="off"></label>
+            <label>${esc(ts("setup_municipality"))}<input type="text" name="municipality_name" placeholder="Assen" autocomplete="off"></label></div>
+          ${storageChoice("new")}<button class="main" type="submit" style="margin-top:8px">${esc(ts("setup_new_do"))}</button></form>
+      </div>
+      ${has ? `<div class="acts"><button type="button" data-do="close-collection">${esc(ts("settings_new_one"))}</button></div>` : `<p class="soft small" style="margin-top:14px">${esc(ts("setup_guide_hint"))} <button type="button" class="linklike" data-do="open-guide">${esc(t("help"))}</button></p>`}`;
+  }
+  async function useCollection(work) {
+    sheet.problem = "";
+    for (const button of $("sheetbody").querySelectorAll("button")) button.disabled = true;
+    try { await work(); location.href = location.pathname; }
+    catch (error) { sheet.problem = error.message; renderSheet(); }
+  }
+
+  // The Guide: how it works, the glossary, the handbook, every dataset's own README.
+  async function openGuide(part) {
+    openSheet("guide", { guide: null, part: part || "start", told: null });
+    try { sheet.guide = await site("/guide"); if (!sheet.guide.parts.some(one => one.id === sheet.part)) sheet.part = sheet.guide.parts[0]?.id; sheet.told = await site("/guide/" + sheet.part); }
+    catch (error) { sheet.problem = error.message; }
+    if (sheet?.name === "guide") renderSheet();
+  }
+  async function showGuidePart(part, asked = {}) {
+    sheet.part = part; sheet.told = null; renderSheet();
+    const query = Object.entries(asked).map(([key, value]) => `${key}=${encodeURIComponent(value)}`).join("&");
+    try { sheet.told = await site(`/guide/${part}` + (query ? "?" + query : "")); } catch (error) { sheet.problem = error.message; }
+    if (sheet?.name === "guide") { renderSheet(); $("sheetbody").scrollTop = 0; }
+  }
+  function renderGuide() {
+    const guide = sheet.guide, told = sheet.told;
+    if (!guide) { $("sheetbody").innerHTML = `${closeButton()}<h2 id="sheet-title">${esc(t("help"))}</h2><p class="${sheet.problem ? "badtext" : "soft"}">${esc(sheet.problem || t("loading"))}</p>`; return; }
+    let body = `<p class="soft">${esc(t("loading"))}</p>`;
+    if (told) {
+      body = `<h1>${esc(told.title)}</h1><p class="soft">${esc(told.about)}</p>`;
+      if (told.note) body += `<p class="notice">${esc(told.note)}</p>`;
+      if (told.file) body += `<p class="soft small">${esc(ts("guide_file"))} <code>${esc(told.file)}</code></p>`;
+      if (told.rounds) body += `<div class="acts" id="guide-rounds" style="margin:8px 0">${told.rounds.map(row => `<button type="button" data-round="${row.round}" aria-pressed="${row.round === told.round}" title="${esc(row.title)}">${esc(ts("round", { number: row.round }))}</button>`).join("")}</div>` +
+        (told.round ? "" : `<ul>${told.rounds.map(row => `<li><button type="button" class="linklike" data-round="${row.round}">${esc(row.title)}</button></li>`).join("")}</ul>`);
+      if (told.terms) body += `<input type="search" id="glossary-search" placeholder="${esc(ts("glossary_search"))}" style="max-width:320px">
+        <dl class="glossary" id="glossary">${told.terms.map(term => `<div data-text="${esc((term.word + " " + term.also.join(" ") + " " + term.meaning).toLowerCase())}"><dt id="term-${esc(term.id)}">${esc(term.word)}</dt><dd>${esc(term.meaning)}</dd></div>`).join("")}</dl>`;
+      if (told.groups) body += told.groups.map(group => `<h2>${esc(group.group)}</h2>` + group.datasets.map(dataset => `
+        <details class="fold" data-dataset="${esc(dataset.id)}"><summary><b>${esc(dataset.title)}</b><span class="about">${esc(dataset.description)}</span>
+          <span class="state">${esc([dataset.owner, dataset.licence, dataset.update_frequency, dataset.active ? "" : ts("switched_off")].filter(Boolean).join(" · "))}</span></summary>
+          <p class="soft small"><code>${esc(dataset.id)}</code> · ${esc(dataset.access_type)} · <button type="button" class="linklike" data-found="${esc(dataset.id)}">${esc(ts("open_in_data"))}</button></p>
+          ${dataset.readme ? `<div class="readme">${dataset.readme}</div>` : `<p class="soft">${esc(ts("no_readme_yet"))}</p>`}</details>`).join("")).join("");
+      // told.html is made on the server from Markdown and cleaned there
+      // (core/markdown_text.py): only harmless tags are left in it.
+      if (told.html) body += `<div class="made">${told.html}</div>`;
+    }
+    $("sheetbody").innerHTML = `${closeButton()}<h2 id="sheet-title">${esc(t("help"))}</h2>
+      <div class="guide"><nav id="guide-parts">${guide.parts.map(one => `<button type="button" data-guide-part="${esc(one.id)}" aria-pressed="${one.id === sheet.part}"><b>${esc(one.title)}</b><small>${esc(one.about)}</small></button>`).join("")}</nav>
+        <article class="prose" id="guide-body" data-part="${told ? esc(sheet.part) : ""}">${body}</article></div>`;
   }
 
   // ----------------------------------------------------- actions, the strip
   function stripMessage(text, kind) {
-    $("strip").hidden = false; $("strip").className = kind || "";
+    $("strip").hidden = false; $("strip").className = "card " + (kind || "");
     $("stripmsg").textContent = text; $("prog").hidden = true; $("b-stop").hidden = true;
     $("b-close").hidden = false; $("b-details").hidden = !jobLines.length;
   }
@@ -1070,7 +2012,7 @@
       let told;
       try { told = await ask("/progress", { from: jobFrom }); } catch (error) { followJob(); return; }
       jobFrom = told.next; jobLines.push(...told.lines);
-      $("strip").hidden = false; $("strip").className = "";
+      $("strip").hidden = false; $("strip").className = "card " + ("");
       $("log").textContent = jobLines.join("\n"); $("log").hidden = !showLog;
       $("b-details").hidden = false; $("b-details").textContent = showLog ? t("hide_details") : t("details");
       if (told.running) {
@@ -1085,11 +2027,10 @@
         const file = told.result && told.result.file;
         $("stripmsg").textContent = summary(told);
         $("prog").hidden = true; $("b-stop").hidden = true; $("b-close").hidden = false;
-        $("strip").className = failed ? "busy" : "";
+        $("strip").className = "card " + (failed ? "busy" : "");
         if (told.action === "area_set" && !failed) { panel = null; draft = null; preview = null; drawDraft(); }
         // An analysis was run: the card opens on what changed since the run before.
         jobJustRan = told.action === "habitat" && !failed;
-        if (jobJustRan) tab = "about";
         await reload(told.action === "area_set");
         if (told.action === "check" && !failed) $("stripmsg").textContent = summary(told);
         jobActive = false;
@@ -1103,6 +2044,7 @@
     if (told.action === "check") return t("checked", { count: fmt(result.checked || 0), changed: fmt(rows.filter(row => row.new_version).length) });
     if (told.action === "area_set") return result.failed ? t("failed") : t("area_saved");
     if (told.action === "share") return result.failed ? t("failed") : t("shared", { file: result.file || "", count: fmt((result.datasets || []).length) });
+    if (told.action === "publish") return result.failed ? t("failed") : t("published_done", { folder: result.folder || "", count: fmt((result.datasets || []).length) });
     if (told.action === "habitat") return result.failed || !result.summary ? t("failed") : t("hq_done", { profile: result.profile, patches: fmt(result.summary.patches_total),
       high: num(result.summary.hectares.high, 0), medium: num(result.summary.hectares.medium, 0), low: num(result.summary.hectares.low, 0) });
     if (["update", "update_all", "clean"].includes(told.action)) {
@@ -1115,7 +2057,7 @@
   function busyNote() {
     if (!state?.busy || (state.running)) return false;
     const b = state.busy;
-    $("strip").hidden = false; $("strip").className = "busy";
+    $("strip").hidden = false; $("strip").className = "card " + ("busy");
     $("stripmsg").textContent = t(b.by === "web" ? "busy_web" : "busy_command", { what: b.what, since: b.since });
     $("prog").hidden = false; $("prog").classList.add("unknown");
     $("b-stop").hidden = false; $("b-stop").textContent = t("stop"); $("b-close").hidden = true; $("b-details").hidden = true;
@@ -1131,10 +2073,12 @@
       if (details[id].analysis && !FILES && details[id].profile !== profile) setProfile(details[id].profile);
     }
     catch (error) { details[id] = { columns: [], rows: [], history: [], files: [], audit: null, audit_problem: error.message }; }
-    if (id === sel) { renderCard(); renderLegend(); if (view === "rows") paintRows(); document.body.dataset.card = id; }
+    if (id === subject()) { renderLeft(); renderHero(); document.body.dataset.card = id; }
+    if (sheet?.name === "about" && sheet.id === id) renderSheet();
     const row = rowOf(id);
     if (row && row.kind === "view" && mapReady) { removeDataset(id); drawDatasets(); }
   }
+  let started = false;
   async function reload(fit) {
     try {
       state = await ask("/state");
@@ -1146,31 +2090,42 @@
     lastStamp = state.stamp; lastFinished = state.finished;
     if (!state.collection) return renderNoCollection();
     if (sel && !rowOf(sel)) sel = null;
-    // A published page opens with the layers its maker chose (first_on_map in publish.toml).
-    const first = (state.first_on_map || []).filter(rowOf);
-    if (!sel && first.length) { sel = first[0]; for (const id of first) shown.add(id); }
-    if (!sel) sel = firstChoice();
-    details = {};
-    rowsPage = null;
+    if (ana && !rowOf(ana)) ana = null;
+    for (const id of [...shown]) if (!rowOf(id)) shown.delete(id);
+    if (!started) {
+      // The first view. A published page opens with the layers its maker
+      // chose (first_on_map in publish.toml); the app with its largest dataset.
+      started = true;
+      const first = (state.first_on_map || []).filter(id => rowOf(id) && !rowOf(id).analysis);
+      sel = first.length ? first[0] : firstChoice();
+      for (const id of first) shown.add(id);
+      if (sel) shown.add(sel);
+    }
+    ana = ana || (rows.find(row => row.analysis) || {}).id || null;
+    if (mode === "analysis" && !ana) mode = "data";
+    details = {}; profiles = {}; profileWait.clear(); rowsPage = null;
+    const changedLook = JSON.stringify(look) !== JSON.stringify(state.style);
+    if (!look || changedLook) look = JSON.parse(JSON.stringify(state.style));
+    tiled.clear(); noTiles.clear();        // the data may have changed: its tile files are asked for again
     renderAll();
-    startMap();
-    drawArea(fit);
-    for (const [id] of drawn) removeDataset(id);
-    drawDatasets();
-    await loadDetail(sel);
-    if (accounts && panel === "accounts") { accounts = await ask("/accounts"); renderCard(); }
+    loadAround();
+    loadProfiles();
+    if (!map) await startMap();
+    else if (changedLook) setBase();
+    else if (mapReady) { drawArea(fit); for (const [id] of [...drawn]) removeDataset(id); drawDatasets(); }
+    await Promise.all([sel, mode === "analysis" ? ana : null].filter(Boolean).map(loadDetail));
+    if (sheet?.name === "accounts") { accounts = await ask("/accounts"); renderSheet(); }
     if (!state.running) busyNote();
   }
+  // No collection yet: the map stays empty and the setup opens as a card.
   function renderNoCollection() {
-    $("app").innerHTML = `<div class="empty"><h2>${esc(t("no_collection"))}</h2><p class="soft">${esc(t("no_collection_text"))}</p><a href="/index.html#home"><button type="button" class="main">${esc(t("open_setup"))}</button></a></div>`;
-    $("app").style.display = "block";
     renderBar();
+    $("left").innerHTML = "";
+    if (!FILES && sheet?.name !== "collection") openCollection();
   }
   function renderAll() {
-    renderBar(); renderCatalogue();
-    if (view === "map") { renderCard(); renderLegend(); if (map) setTimeout(() => map.resize(), 0); }
-    else if (view === "rows") renderWideRows();
-    else renderTable();
+    renderBar(); renderLeft(); renderHero();
+    if (sheet) renderSheet();
   }
   // Every few seconds: is the collection busy elsewhere, or did it change?
   function watch() {
@@ -1193,97 +2148,177 @@
   }
 
   // -------------------------------------------------------------- events
-  function closeLanguages() { $("langlist").hidden = true; $("b-lang").setAttribute("aria-expanded", "false"); }
+  const MENUS = [["langmenu", "langlist", "b-lang"], ["colmenu", "collist", "b-collection"], ["attmenu", "attlist", "b-attention"]];
+  function closeMenus(except) {
+    for (const [menu, list, button] of MENUS) if (menu !== except) { $(list).hidden = true; $(button).setAttribute("aria-expanded", "false"); }
+    if (except !== "searchmenu") $("found").hidden = true;
+  }
+  function toggleMenu(menu) {
+    const [, list, button] = MENUS.find(one => one[0] === menu);
+    const open = $(list).hidden;
+    closeMenus(menu);
+    $(list).hidden = !open; $(button).setAttribute("aria-expanded", String(open));
+    return open;
+  }
   document.addEventListener("click", async event => {
-    // A click anywhere outside the globe closes its list.
-    if (!event.target.closest("#langmenu")) closeLanguages();
-    const el = event.target.closest("button, .row, tr[data-id], tr[data-pick], input[type=checkbox], a");
-    if (!el || el.tagName === "A") return;
+    // A click anywhere outside an open list closes it.
+    const inMenu = event.target.closest(".menu");
+    closeMenus(inMenu ? inMenu.id : null);
+    if (colourMenu && !event.target.closest(".colourby")) { colourMenu = false; renderLeft(); }
+    if (columnsMenu && !event.target.closest("#columnlist, [data-do=columns-menu]")) { columnsMenu = false; if (view === "table") renderTable(); }
+    if (event.target === $("sheet")) { closeSheet(); return; }
+    const el = event.target.closest("button, .drow, [data-tile], tr[data-pick], input[type=checkbox], input[type=radio], a");
+    if (!el || el.tagName === "A" || el.disabled) return;
     const d = el.dataset;
     try {
       if (d.tick) { event.stopPropagation(); await send("/tick", { id: d.tick, on: el.checked }); await reload(false); return; }
-      if (d.relevant) { await send("/relevant", { id: d.relevant, on: el.checked }); const row = rowOf(d.relevant); if (row) row.relevant = el.checked; renderCatalogue(); return; }
-      if (d.share !== undefined || el.id === "share-raw") return;
+      if (d.relevant) { await send("/relevant", { id: d.relevant, on: el.checked }); const row = rowOf(d.relevant); if (row) row.relevant = el.checked; return; }
+      if (d.share !== undefined || el.id === "share-raw" || d.rowsView !== undefined || d.column !== undefined || d.lookKind || d.lookLabels !== undefined) return;   // handled when they change
       // The globe's list: a language was picked.
       if (d.lang) {
-        closeLanguages();
+        closeMenus();
         if (!isLanguage(d.lang) || d.lang === lang) return;
         lang = d.lang; try { localStorage.setItem("nb-lang", lang); } catch (e) { /* no storage */ } details = {};
-        if (panel === "accounts") accounts = await ask("/accounts");
-        renderAll(); $("b-lang").focus(); await loadDetail(sel); return;
+        if (sheet?.name === "accounts") accounts = await ask("/accounts");
+        if (sheet && ["settings", "guide", "collection", "publish"].includes(sheet.name)) closeSheet();
+        renderAll(); if (mapReady) setBase(); $("b-lang").focus();
+        await Promise.all([sel, mode === "analysis" ? ana : null].filter(Boolean).map(loadDetail)); return;
       }
-      // The Rows table: pick a row, sort by a heading, only the map's view, a feature from the map.
+      // An eye: show or hide a dataset on the map (protection: its grey frame).
+      if (d.eye) {
+        event.stopPropagation();
+        const row = rowOf(d.eye); if (!row) return;
+        if (isProtection(row)) { const level = levelOf(row); protOff.has(level) ? protOff.delete(level) : protOff.add(level); repaint(); }
+        else shown.has(row.id) ? shown.delete(row.id) : (shown.add(row.id), loadProfile(row.id));
+        renderLeft(); drawDatasets(); return;
+      }
+      // The Table view: pick a row, sort by a heading, another page, a shape from the map.
       if (d.pick !== undefined) { pickRow(Number(d.pick)); return; }
-      if (d.sort) { rowsQuery.desc = rowsQuery.sort === d.sort ? !rowsQuery.desc : false; rowsQuery.sort = d.sort; rowsQuery.offset = 0; paintRows(); await loadRows(); return; }
-      if (d.rowsView !== undefined) { rowsQuery.inView = el.checked; rowsQuery.offset = 0; await loadRows(); return; }
+      if (d.sort) { rowsQuery.desc = rowsQuery.sort === d.sort ? !rowsQuery.desc : d.sort === "nb_size"; rowsQuery.sort = d.sort; rowsQuery.offset = 0; await loadRows(); return; }
+      if (d.page) { rowsQuery.offset = Math.max(0, (Number(d.page) - 1) * (rowsPage?.size || 100)); await loadRows(); $("hero").querySelector(".tablewrap").scrollTop = 0; return; }
       if (d.featureRows !== undefined) {
         if (popup) popup.remove();
-        if (sel !== d.featureOf) { sel = d.featureOf; drawDatasets(); }
+        if (rowOf(d.featureOf)?.analysis) return;
+        if (sel !== d.featureOf) await openDataset(d.featureOf);
         rowsFor(sel); rowsQuery.feature = d.featureRows; rowsQuery.offset = 0; rowsPage = null;
-        panel = null; tab = "rows"; renderAll();
-        if (!details[sel] || details[sel].language !== lang) await loadDetail(sel);
-        return;
+        setView("table"); return;
       }
-      if (el.matches(".row, tr[data-id]")) { sel = el.dataset.id; panel = null; if (view === "table") view = "map"; tab = tab || "about"; renderAll(); drawDatasets(); if (!details[sel] || details[sel].language !== lang) await loadDetail(sel); return; }
-      if (d.filter) { filter = d.filter; renderAll(); return; }
+      // The left card: open a dataset (a click on the opened one's name closes it), another version, a column to colour by.
+      if (el.matches(".drow")) { await openDataset(el.dataset.id); return; }
+      if (d.version) { await openDataset(d.version); return; }
+      if (d.colourBy !== undefined) {
+        colourMenu = false;
+        if (d.colourBy === (profileOf(sel)?.colour_by || "")) delete colourChoice[sel]; else colourChoice[sel] = d.colourBy || "-";
+        remember("nb-colour-by", colourChoice);
+        rowsPage = null; renderLeft(); renderHero(); drawDatasets(); document.body.dataset.colourBy = colourColumn(sel) || ""; return;
+      }
+      if (d.found) { closeMenus(); if (sheet) closeSheet(); $("q").value = ""; setView(view === "table" ? "table" : "map"); await openDataset(d.found); const card = $("left").querySelector("[data-opened]"); if (card) card.scrollIntoView({ block: "nearest" }); return; }
+      if (d.place !== undefined) { const place = places[Number(d.place)]; closeMenus(); if (place && map) { setView("map"); opening = false; map.flyTo({ center: place.at, zoom: { gemeente: 11, woonplaats: 12.5, wijk: 13.5, buurt: 14.5, weg: 15.5 }[place.kind] || 13 }); } return; }
+      if (d.tile) { await openDataset(d.tile); setView("overview"); return; }
+      if (d.analysis) { ana = d.analysis; setMode("analysis"); return; }
+      if (d.madeFrom) { await openDataset(d.madeFrom); return; }
+      // "Needs attention": each line has its one fix.
+      if (d.fix) {
+        closeMenus();
+        if (d.fix === "fill") { await openAccounts(); return; }
+        await startAction("/run", { action: "update", id: d.fixId }); return;
+      }
       // The analysis card: open one group of settings (and close the one that was open), put a setting back.
-      if (d.hqGroup) { openGroup = openGroup === d.hqGroup ? null : d.hqGroup; renderCard(); const box = document.querySelector(`[data-hq-group-box="${CSS.escape(d.hqGroup)}"]`); if (box && openGroup) box.scrollIntoView({ block: "nearest" }); return; }
+      if (d.hqGroup) { openGroup = openGroup === d.hqGroup ? null : d.hqGroup; renderLeft(); const box = document.querySelector(`[data-hq-group-box="${CSS.escape(d.hqGroup)}"]`); if (box && openGroup) box.scrollIntoView({ block: "nearest" }); return; }
       if (d.hqBack) { await backToStart(d.hqBack); return; }
       if (d.hqSetting) return;        // a control of the analysis card: handled when its value changes
-      if (d.tab) { tab = d.tab; renderCard(); return; }
+      if (d.tab) { tab = d.tab; renderSheet(); return; }
       if (d.addPart !== undefined) { const s = suggestions[Number(d.addPart)]; draft.parts.push({ kind: s.kind, name: s.name, code: s.code }); suggestions = []; renderArea(); $("placeq").focus(); previewSoon(); return; }
       if (d.removePart !== undefined) { draft.parts.splice(Number(d.removePart), 1); renderArea(); previewSoon(); return; }
-      if (d.saveKey) { const input = $("key-" + d.saveKey); await send("/account", { name: d.saveKey, value: input.value }); input.value = ""; accounts = await ask("/accounts"); renderCard(); await reload(false); return; }
+      if (d.saveKey) { const input = $("key-" + d.saveKey); await send("/account", { name: d.saveKey, value: input.value }); input.value = ""; accounts = await ask("/accounts"); renderSheet(); await reload(false); return; }
       if (d.testAccount) { const out = $("test-" + d.testAccount); out.textContent = t("testing"); const r = await send("/account/test", { kind: d.testAccount }); out.textContent = r.said; out.className = "small " + (r.ok ? "good" : "badtext"); return; }
       if (d.shareAll !== undefined) { for (const box of document.querySelectorAll("[data-share]")) box.checked = d.shareAll === "1"; return; }
+      // Settings, the Guide, the setup.
+      if (d.run) { const action = (sheet.home?.parts || []).flatMap(one => one.actions).find(one => one.id === d.run); closeSheet(); await site("/run", { action: d.run }); jobFrom = 0; jobLines = []; showLog = false; jobActive = true; followJob(action); return; }
+      if (d.setting) { await changeSetting2(d.setting, d.value ? { value: d.value } : {}); return; }
+      if (d.setKey) { await changeSetting2("key", { name: d.setKey, value: $("set-key-" + d.setKey).value }); return; }
+      if (d.openFolder) { await useCollection(() => site("/setup/open", { folder: d.openFolder })); return; }
+      if (d.guidePart) { await showGuidePart(d.guidePart); return; }
+      if (d.round) { await showGuidePart("history", { round: d.round }); return; }
       switch (d.do || el.id) {
-        case "areachip": case "open-area": if (CAN.change) openArea(); break;
-        case "b-lang": { const open = $("langlist").hidden; $("langlist").hidden = !open; $("b-lang").setAttribute("aria-expanded", open); if (open) $("l-" + lang)?.focus(); break; }
-        case "b-theme": setTheme(theme() === "dark" ? "light" : "dark", true); break;
+        case "t-data": setMode("data"); break;
+        case "t-analysis": setMode("analysis"); break;
+        case "v-map": setView("map"); break;
+        case "v-table": setView("table"); break;
+        case "v-overview": setView("overview"); break;
+        case "overview-all": await openDataset(null); setView("overview"); break;
+        case "z-in": if (map) map.zoomIn(); break;
+        case "z-out": if (map) map.zoomOut(); break;
+        case "b-lang": if (toggleMenu("langmenu")) $("l-" + lang)?.focus(); break;
+        case "b-collection": renderCollectionMenu(); toggleMenu("colmenu"); break;
+        case "b-attention": renderAttention(); toggleMenu("attmenu"); break;
+        case "b-theme": setTheme(theme() === "dark" ? "light" : "dark", true); renderAll(); break;
+        case "b-help": if (FILES) openFit(); else await openGuide(); break;
+        case "more": showMore = !showMore; renderLeft(); break;
+        case "colour-menu": colourMenu = !colourMenu; renderLeft(); break;
+        case "columns-menu": columnsMenu = !columnsMenu; renderTable(); break;
+        case "open-area": closeMenus(); if (CAN.change) openArea(); break;
         case "use-area": if (!draft.parts.length) { $("areaerr").textContent = t("area_needs_part"); break; } await startAction("/area/set", { parts: draft.parts, buffer: draft.buffer }); break;
-        case "cancel-area": case "close-panel": closeArea(); break;
-        case "open-accounts": case "b-accounts": openAccounts(); break;
-        case "v-map": view = "map"; renderAll(); break;
-        case "v-table": view = "table"; renderAll(); break;
-        case "rows-wide": view = "rows"; tab = "rows"; renderAll(); break;
-        case "rows-narrow": view = "map"; renderAll(); break;
-        case "rows-prev": rowsQuery.offset = Math.max(0, rowsQuery.offset - (rowsPage?.size || 100)); await loadRows(); break;
-        case "rows-next": rowsQuery.offset += rowsPage?.size || 100; await loadRows(); break;
+        case "cancel-area": closeArea(); break;
+        case "open-accounts": closeMenus(); await openAccounts(); break;
+        case "open-look": closeMenus(); openSheet("look"); break;
+        case "open-publish": closeMenus(); await openPublish(); break;
+        case "open-share": closeMenus(); openShare(); break;
+        case "open-settings": closeMenus(); await openSettings(); break;
+        case "open-collection": closeMenus(); await openCollection(); break;
+        case "open-guide": await openGuide(); break;
+        case "open-about": tab = "about"; openSheet("about", { id: sel }); if (!details[sel] || details[sel].language !== lang) await loadDetail(sel); break;
+        case "open-limits": openSheet("limits"); break;
+        case "open-fit": openFit(); break;
+        case "open-setup": openSetup(); break;
+        case "close-collection": await useCollection(() => site("/setup/close", {})); break;
+        case "sheet-close": case "share-cancel": closeSheet(); break;
         case "rows-all": rowsQuery.feature = ""; rowsQuery.offset = 0; showPicked(null); await loadRows(); break;
-        case "b-check": await startAction("/run", { action: "check" }); break;
-        case "b-update": await startAction("/run", { action: "update" }); break;
+        case "update-changed": closeMenus(); await startAction("/run", { action: "update" }); break;
+        case "check-all": closeMenus(); await startAction("/run", { action: "check" }); break;
         case "update-one": await startAction("/run", { action: "update", id: sel }); break;
-        case "check-one": await startAction("/run", { action: "check", id: sel }); break;
-        case "clean-one": await startAction("/run", { action: "clean", id: sel }); break;
-        case "pin": shown.has(sel) ? shown.delete(sel) : shown.add(sel); drawDatasets(); renderCard(); break;
-        case "removed": await toggleRemoved(sel); break;
-        case "b-share": openShare(); break;
-        case "hq-run": jobJustRan = false; await startAction("/analysis/run", { id: sel, profile }); break;
+        case "check-one": await startAction("/run", { action: "check", id: sheet?.id || sel }); break;
+        case "clean-one": await startAction("/run", { action: "clean", id: sheet?.id || sel }); break;
+        case "download-one": await startAction("/share", { ids: [sel], raw: false }); break;
+        case "removed": await toggleRemoved(sheet?.id || sel); break;
+        case "publish-now": { const folder = $("publish-folder").value.trim(); if (!folder) { $("publish-err").textContent = t("publish_needs_folder"); break; }
+          remember("nb-publish-folder", folder);
+          try { await startAction("/publish", { folder }); closeSheet(); } catch (error) { if ($("publish-err")) $("publish-err").textContent = error.message; } break; }
+        case "hq-run": jobJustRan = false; await startAction("/analysis/run", { id: ana, profile }); break;
         case "hq-save": { const name = $("hq-save-name").value.trim(); if (!name) { $("hq-save-name").focus(); break; }
-          try { await analysisSend("/save", { title: name }); if (mapReady) { removeDataset(sel); drawDatasets(); } }
+          try { await analysisSend("/save", { title: name }); if (mapReady) { removeDataset(ana); drawDatasets(); } }
           catch (error) { if ($("hq-save-err")) $("hq-save-err").textContent = error.message; } break; }
         case "hq-reset": await analysisSend("/reset", {}); break;
-        case "b-setup": openSetup(); break;
-        case "b-fit": openFit(); break;
         case "share-now": await shareNow(); break;
-        case "share-cancel": $("sharesheet").hidden = true; break;
         case "b-stop": await send("/stop"); $("stripmsg").textContent = t("stopping"); break;
         case "b-close": $("strip").hidden = true; jobLines = []; break;
         case "b-details": showLog = !showLog; $("log").hidden = !showLog; $("log").textContent = jobLines.join("\n"); el.textContent = showLog ? t("hide_details") : t("details"); break;
       }
-    } catch (error) { if (!$("strip").hidden && $("strip").className === "busy") return; stripMessage(error.message, "busy"); }
+    } catch (error) { if (!$("strip").hidden && $("strip").className.includes("busy")) return; stripMessage(error.message, "busy"); }
   });
-  // A control of the analysis card was changed (a switch, a pick, a number, the profile).
+  // A control was changed: a setting of the analysis, the map's look, a column of the table.
   document.addEventListener("change", event => {
-    const el = event.target;
+    const el = event.target, d = el.dataset || {};
     if (el.id === "hq-profile") chooseProfile(el.value);
-    else if (el.dataset && el.dataset.hqSetting) changeSetting(el);
+    else if (d.hqSetting) changeSetting(el);
+    else if (d.lookKind) saveLook({ kind: d.lookKind });
+    else if (d.lookLabels !== undefined) saveLook({ labels: el.checked });
+    else if (d.rowsView !== undefined) { rowsQuery.inView = el.checked; rowsQuery.offset = 0; loadRows(); }
+    else if (d.column !== undefined && hiddenColumns[sel]) { el.checked ? hiddenColumns[sel].delete(d.column) : hiddenColumns[sel].add(d.column); const top = $("columnlist")?.scrollTop || 0; renderTable(); if ($("columnlist")) $("columnlist").scrollTop = top; }
+    else if (el.id === "collection-language") changeSetting2("language", { value: el.value });
+  });
+  document.addEventListener("submit", event => {
+    const form = event.target; event.preventDefault();
+    const values = Object.fromEntries(new FormData(form).entries());
+    if (form.id === "setup-open") useCollection(() => site("/setup/open", { folder: values.folder }));
+    else if (form.id === "setup-new" || form.id === "setup-example") { const example = form.id === "setup-example"; useCollection(() => site("/setup/new", { ...values, storage: values[(example ? "example" : "new") + "-storage"], example })); }
   });
   let notesTimer = null;
   document.addEventListener("input", event => {
     const el = event.target;
-    if (el.id === "q") { query = el.value.trim().toLowerCase(); renderCatalogue(); if (view === "table") renderTable(); }
+    if (el.id === "q") findEverything();
     if (el.id === "placeq") findPlaces(el.value);
+    if (el.id === "glossary-search") { const wanted = el.value.toLowerCase(); for (const row of $("glossary").children) row.hidden = !row.dataset.text.includes(wanted); }
     if (el.matches(".rows-q")) {
       rowsQuery.search = el.value.trim(); rowsQuery.offset = 0; rowsQuery.feature = "";
       clearTimeout(rowsTimer); rowsTimer = setTimeout(loadRows, 350);
@@ -1296,24 +2331,41 @@
     if (el.id === "notes") {
       clearTimeout(notesTimer);
       notesTimer = setTimeout(async () => {
-        try { await fetch("/api/harvest/notes", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: sel, text: el.value }) });
-              if (details[sel]) details[sel].notes = el.value; $("notesaved").textContent = t("notes_saved"); } catch (error) { /* tried */ }
+        try { await fetch("/api/harvest/notes", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: sheet?.id || sel, text: el.value }) });
+              if (details[sheet?.id || sel]) details[sheet?.id || sel].notes = el.value; $("notesaved").textContent = t("notes_saved"); } catch (error) { /* tried */ }
       }, 600);
     }
   });
+  document.addEventListener("focusin", event => { if (event.target.id === "q") renderFound(); });
   document.addEventListener("keydown", event => {
-    if (event.key === "Escape" && !$("sharesheet").hidden) $("sharesheet").hidden = true;
-    if (event.key === "Escape" && !$("langlist").hidden) { closeLanguages(); $("b-lang").focus(); }
+    if (event.key === "Escape") {
+      if (sheet) closeSheet();
+      else if (!$("langlist").hidden || !$("collist").hidden || !$("attlist").hidden || !$("found").hidden) closeMenus();
+      else if (colourMenu) { colourMenu = false; renderLeft(); }
+      else if (columnsMenu) { columnsMenu = false; if (view === "table") renderTable(); }
+    }
+    if ((event.key === "Enter" || event.key === " ") && event.target.matches?.(".drow, [data-tile]")) { event.preventDefault(); event.target.click(); }
     if (event.key === "Enter" && event.target.id === "hq-save-name") document.querySelector("[data-do=hq-save]")?.click();
+    if (event.key === "Enter" && event.target.id === "q") { const first = $("found").querySelector("button"); if (first) first.click(); }
     if (event.key === "Enter" && event.target.id === "placeq" && Array.isArray(suggestions) && suggestions.length) {
       const s = suggestions[0]; draft.parts.push({ kind: s.kind, name: s.name, code: s.code }); suggestions = []; renderArea(); $("placeq").focus(); previewSoon();
     }
   });
+  let resizeTimer = null;
+  window.addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { if (view === "table" && !FILES) { rowsPage = null; renderTable(); } }, 250); });
 
   // --------------------------------------------------------------- start
   (async () => {
     try { WORDS = await ask("/words"); } catch (error) { /* the page still works, in its keys */ }
+    if (!FILES) { try { siteConfig = await site("/config"); SITE = siteConfig.words || SITE; } catch (error) { /* Settings and the Guide then show their keys */ } }
     await reload(true);
+    // An address of one of the old pages (/index.html#settings, /lab) opens the matching card.
+    const asked = location.hash.slice(1);
+    if (state?.collection && !FILES) {
+      if (asked === "settings") await openSettings();
+      else if (asked === "guide") await openGuide();
+      else if (asked === "look") openSheet("look");
+    }
     // Tests (and anyone curious) can wait for this mark: the page has drawn its first view.
     document.body.dataset.ready = "yes";
     // An action that was already running when the page opened (a reload) is followed.

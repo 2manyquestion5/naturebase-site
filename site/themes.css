@@ -1,0 +1,166 @@
+/* Every colour of naturebase, in one file.
+
+   The problem this solves: version 0.13.0 had eight colour schemes and a
+   page to try them on. That was more than anyone needed, and none of them
+   felt like a product. Since 0.14.0 there is one look, in light and dark:
+   the map fills the window, and everything else lies on it as cards of
+   warm paper with soft shadows.
+
+   HOW IT IS BUILT
+
+   The materials (light, then dark):
+
+       --paper     a card lying on the map
+       --raised    a card inside a card (the opened dataset, a tile)
+       --ink       text; also the one main button, with paper-coloured text
+       --soft      supporting text
+       --label     small capitals above a group
+       --hairline  ink at 8%: the only lines there are
+       --wash      ink at 5%: the fill of a quiet button or field
+
+   There is no accent colour. A link and the focus ring are ink. Amber
+   (--attention) is used for one thing only: "needs attention".
+
+   viewer.css holds layout only and viewer.js holds no colour at all: both
+   read these values by name, so a change here repaints the page and the map.
+
+   THE RULES (checked by tests/test_colours.py, which reads this file)
+
+     - Text reads: ink on paper and on raised paper 7 to 1, soft ink 4.5 to 1,
+       paper-coloured text on the ink button 7 to 1.
+     - The only colour on the map is data. The street map is grey with blue
+       water (--base-water); protection is grey: the ink laid over the
+       ground at a low strength (--p-...), darker meaning stricter.
+     - A data colour reaches 3 to 1 on the map's ground, or is drawn with a
+       thin edge that does (a pale fill).
+     - The eight shared colours (--c-1 to --c-8), for values nobody gave a
+       colour, stay apart for people who see no red or no green too.
+
+   The colours of a dataset's own values are not here: they belong to the
+   data and are kept in the collection's value_labels.csv (and checked by
+   the same test).
+
+   Names: color-mix() is CSS's own way to mix two colours.              */
+
+/* ============================== MATERIALS ============================= */
+:root {
+  color-scheme: light;    /* the browser's own parts (scroll bars, date pickers) follow */
+  --paper:      #fbf9f4;
+  --raised:     #ffffff;
+  --ink:        #1f2421;
+  --soft:       #6e726c;
+  --label:      #7c8078;
+  --hairline:   color-mix(in srgb, var(--ink) 8%, transparent);
+  --wash:       color-mix(in srgb, var(--ink) 5%, transparent);
+  --wash-strong: color-mix(in srgb, var(--ink) 9%, transparent);   /* a quiet button under the pointer */
+  --on-ink:     #fbf9f4;  /* text on the ink button                   */
+  --attention:  #c8892a;  /* needs attention, and nothing else        */
+  --ok:         #4f8a5b;  /* harvested, rows add up                   */
+  --bad:        #a8392f;  /* failed, removed features                 */
+  --off:        color-mix(in srgb, var(--ink) 38%, var(--paper));   /* not fetched */
+  /* the shadow of a card on the map, in four layers */
+  --shadow: 0 0 0 1px rgba(31, 36, 33, .07), 0 1px 2px rgba(31, 36, 33, .06),
+            0 8px 24px -6px rgba(31, 36, 33, .16), 0 24px 48px -16px rgba(31, 36, 33, .12);
+  --shadow-small: 0 0 0 1px rgba(31, 36, 33, .07), 0 1px 2px rgba(31, 36, 33, .06),
+            0 6px 16px -6px rgba(31, 36, 33, .14);
+  --veil:       rgba(251, 249, 244, .55);   /* over the map behind a table or an overview */
+  /* the map */
+  --map:        #efeeea;                    /* the map's ground                      */
+  --area:       #fcfbf8;                    /* the study area: the brightest paper   */
+  --base-water: #b0c6db;                    /* water on the grey street map          */
+  --select:     var(--ink);                 /* a clicked shape, a draft area         */
+}
+:root[data-theme=dark] {
+  color-scheme: dark;
+  --paper:      #1d201e;
+  --raised:     #262a27;
+  --ink:        #ecebe6;
+  --soft:       #a3a69f;
+  --label:      #8f938c;
+  --on-ink:     #1d201e;
+  --attention:  #e3b55a;
+  --ok:         #8fcf9f;
+  --bad:        #f08a7d;
+  --shadow: 0 0 0 1px rgba(0, 0, 0, .14), 0 1px 2px rgba(0, 0, 0, .12),
+            0 8px 24px -6px rgba(0, 0, 0, .32), 0 24px 48px -16px rgba(0, 0, 0, .24);
+  --shadow-small: 0 0 0 1px rgba(0, 0, 0, .14), 0 1px 2px rgba(0, 0, 0, .12),
+            0 6px 16px -6px rgba(0, 0, 0, .28);
+  --veil:       rgba(20, 22, 21, .55);
+  --map:        #151816;
+  --area:       #1f2321;
+  --base-water: #2a4258;
+}
+
+/* ================================ DATA ================================
+   The colours of what is drawn on the map.                              */
+:root {
+  /* values nobody gave a colour (value_labels.csv has no row for them):
+     the eight largest get these, in order; the ninth and on are "other" */
+  --c-1: #0072b2; --c-2: #e69f00; --c-3: #009e73; --c-4: #cc79a7;
+  --c-5: #d55e00; --c-6: #56b4e9; --c-7: #7a5c2e; --c-8: #592649;
+  --c-other:             #9c9c96;   /* the ninth value and on            */
+  --c-empty:             #c9c9c3;   /* rows without a value              */
+  --c-empty-edge:        #7c7c76;
+  /* the five groups of vegetation: for the habitat quality analysis only
+     ("Which vegetation counts?", core/vegetation.py) and for the large
+     nature areas of the surroundings */
+  --v-forest:            #3d6b52;
+  --v-heath_marsh:       #a8697a;
+  --v-shrubs:            #806238;
+  --v-grassland:         #789238;
+  --v-public_green:      #c3cda6;
+  --v-public_green-edge: #7d8a58;   /* a pale fill gets a thin edge */
+  --v-other:             #788578;
+  /* habitat quality: one hue, told apart by lightness; the best class stands out most */
+  --q-high:              #1b4f66;
+  --q-medium:            #3f8a9c;
+  --q-low:               #a9d2cf;
+  --q-low-edge:          #4a8a8a;
+  /* a number from low to high, in five steps; every area gets the edge */
+  --n-1: #f3e6c4; --n-2: #dcb978; --n-3: #b98a3e; --n-4: #8a5a22; --n-5: #55330f;
+  --n-edge:              #8a5a22;
+  /* a dataset that is not coloured by a column: one colour by what it is */
+  --d-green:             #4f7f3f;   /* other green                         */
+  --d-water:             #4f86c0;   /* water                               */
+  --d-grey:              #6b6f76;   /* roads, buildings, boundaries        */
+  --d-pressure:          #b3261e;   /* invasive plants, traffic            */
+  --d-heat:              #8a5a22;   /* qualities: heat, inspections        */
+  --d-species:           #b0327e;   /* sightings of species                */
+  --d-plan:              #4a5568;   /* plans                               */
+  /* protection: the ink at these strengths (0 to 1), outside the study area */
+  --p-network:           0.10;
+  --p-network-edge:      0.30;
+  --p-strict:            0.20;
+  --p-strict-edge:       0.55;
+}
+:root[data-theme=dark] {
+  --c-1: #4a9fd8; --c-2: #e9ae2c; --c-3: #2fb48c; --c-4: #d690b8;
+  --c-5: #ec7a2c; --c-6: #7cc6ef; --c-7: #b08a52; --c-8: #d7e084;
+  --c-other:             #7d7f79;
+  --c-empty:             #4a4d49;
+  --c-empty-edge:        #8a8d87;
+  --v-forest:            #5f9a78;
+  --v-heath_marsh:       #d093a4;
+  --v-shrubs:            #b89a58;
+  --v-grassland:         #b5cf6a;
+  --v-public_green:      #56634a;
+  --v-public_green-edge: #93a37e;
+  --v-other:             #8d9a8a;
+  --q-high:              #9fe0e0;
+  --q-medium:            #4f9aa3;
+  --q-low:               #27505a;
+  --q-low-edge:          #5f9aa3;
+  --n-1: #3a2a12; --n-2: #6b4a1f; --n-3: #a1732f; --n-4: #d0a25a; --n-5: #f0d49a;
+  --n-edge:              #d0a25a;
+  --d-green:             #86bf76;
+  --d-water:             #6fa8e6;
+  --d-grey:              #a3a7ae;
+  --d-pressure:          #f47c84;
+  --d-heat:              #d0a25a;
+  --d-species:           #ec7fc0;
+  --d-plan:              #b3bccb;
+  --p-network:           0.13;
+  --p-network-edge:      0.34;
+  --p-strict:            0.24;
+  --p-strict-edge:       0.60;
+}

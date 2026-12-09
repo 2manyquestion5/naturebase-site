@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>naturebase data viewer</title>
+<title>naturebase</title>
 <!-- Where the page's answers come from. "app": this app, running on your
      computer (the addresses under /api/viewer/). "files": saved answers in
      the folder named on the next line; "naturebase harvest publish" writes
@@ -16,9 +16,9 @@
 <meta name="site-version" content="local">
 <link rel="icon" href="data:,">
 <!-- Light or dark, decided before anything is drawn so the page never
-     flashes the wrong one: the choice made with the sun/moon button if
-     there is one in this browser, else the computer's own setting.
-     viewer.js keeps it up to date from here on ("light and dark"). -->
+     flashes the wrong one: the choice made with the moon button if there
+     is one in this browser, else the computer's own setting. viewer.js
+     keeps it up to date from here on ("light and dark"). -->
 <script>
   (function () {
     var theme = null;
@@ -29,87 +29,104 @@
   })();
 </script>
 <!--
-  The data viewer: the website's front page.
+  naturebase's one page (since 0.14.0): the map, edge to edge, with
+  everything else lying on it as cards.
 
-  One screen with the dataset in the centre:
+    #map            the map: a grey street map with blue water, protected
+                    nature in grey, the chosen data in colour inside the
+                    study area, its outline, the names on top
+    .top            the cards along the top: the brand with the collection
+                    and the two tabs (Data, Analysis); the view switch (Map,
+                    Table, Overview); search; "N need attention"; the
+                    Collection menu; dark mode, the globe and help
+    #left           the left card. Data: "Your data", every dataset with
+                    its eye, its count and its state; the opened dataset
+                    explains itself there. Analysis: the chosen analysis
+                    with its question, result, inputs and choices.
+    #hero           instead of the map: a Table of the opened dataset, or
+                    an Overview in charts (of all data, or of one dataset)
+    #sheet          a card in the middle of the screen for everything that
+                    used to be a page of its own: the study area's
+                    accounts, the map's look, Publish, Share, Settings, the
+                    Guide, starting or opening a collection, About a dataset
+    #strip          what a running action says, or what keeps the
+                    collection busy elsewhere
 
-    the bar on top    the collection, the study area (in the app a chip
-                      that opens the area panel; published a line of
-                      text), Map or Table, the actions (check for updates,
-                      update, share as GeoPackage), the accounts, light
-                      or dark, and the language (a globe that opens a
-                      short list)
-    #cat              the catalogue: every dataset, grouped, with its state
-                      and a tick for "harvest this one"
-    #mapbox           the map: the study area in its mist (the buffer),
-                      and the chosen datasets
-    #tbl              instead of the map: every dataset as one table
-    #card             the chosen dataset (About, Columns, Cleaning, Rows,
-                      Read more, History), or the area panel, or the accounts
-    #strip            what a running action says, or what keeps the
-                      collection busy elsewhere
-
-  Its look is viewer.css (the theme is at the top of that file); its
-  script is viewer.js; its answers come from /api/viewer/ (the server's
-  website/viewer.py). The round 7 sections (Home, Score, the first-run
-  setup, Settings, Guide) are still at /index.html.
+  Its layout is viewer.css; every colour is in themes.css; its script is
+  viewer.js, with charts.js for the charts and basemap.js for the street
+  map; its answers come from /api/viewer/ (the server's website/viewer.py).
 
   MapLibre GL JS (the map) is the file vendor/maplibre-gl.js, kept next to
   this page so the map does not depend on another website being up.
-  vendor/pmtiles.js lets the map read a published dataset's tile file.
+  vendor/pmtiles.js lets the map read a dataset's tile file. The fonts
+  (Fraunces for names and questions, Inter for everything you work with)
+  are in vendor/fonts.
 
   The same page is the published website: there its answers are saved
-  files (see the two "naturebase-" lines below and the top of viewer.js).
+  files (see the two "naturebase-" lines above and the top of viewer.js),
+  and everything that changes the collection is left out.
 -->
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
+<link rel="stylesheet" href="themes.css">
 <link rel="stylesheet" href="viewer.css">
 </head>
 <body>
-<header class="bar">
-  <div class="brand"><b>naturebase</b><span class="names"><span class="soft" id="collection"></span><span class="arealine" id="arealine" hidden></span></span></div>
-  <button class="chip" id="areachip" type="button"><span class="ring"></span><span id="areatext"></span></button>
+<div id="map"></div>
+<!-- Behind a Table or an Overview the map is blurred, so the card reads. -->
+<div id="veil" hidden></div>
+
+<header class="top" id="top">
+  <div class="card brandcard">
+    <b class="brand">naturebase</b><i class="rule" aria-hidden="true"></i><span class="collection" id="collection"></span>
+    <div class="seg" role="tablist" id="tabs"><button id="t-data" type="button" role="tab"></button><button id="t-analysis" type="button" role="tab"></button></div>
+  </div>
+  <div class="card seg views" role="group" id="views"><button id="v-map" type="button"></button><button id="v-table" type="button"></button><button id="v-overview" type="button"></button></div>
   <span class="grow"></span>
-  <div class="seg" role="group"><button id="v-map" type="button"></button><button id="v-table" type="button"></button></div>
-  <button id="b-check" type="button"></button>
-  <button id="b-update" type="button" class="main"></button>
-  <button id="b-share" type="button"></button>
-  <button id="b-accounts" type="button"></button>
-  <a class="button" id="b-download" hidden></a>
-  <button id="b-fit" type="button" hidden></button>
-  <button id="b-setup" type="button" class="main" hidden></button>
-  <!-- Light or dark: shows the sun while the page is dark, the moon while it is light. -->
-  <button id="b-theme" type="button" class="icon">
-    <svg class="sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8"/></svg>
-    <svg class="moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg>
-  </button>
-  <!-- The language: one globe, which opens a list. viewer.js fills the
-       list from LANGUAGES, so another language adds a line, not a button. -->
-  <div class="menu" id="langmenu">
-    <button id="b-lang" type="button" class="icon" aria-haspopup="menu" aria-expanded="false" aria-controls="langlist">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a4.5 9 0 0 1 0 18M12 3a4.5 9 0 0 0 0 18"/></svg>
+  <div class="card searchcard menu" id="searchmenu">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+    <input type="search" id="q" autocomplete="off">
+    <div class="menulist wide" id="found" hidden></div>
+  </div>
+  <div class="menu" id="attmenu">
+    <button class="card pill" id="b-attention" type="button" aria-haspopup="true" aria-expanded="false" hidden><i class="dot attention" aria-hidden="true"></i><span id="attention-text"></span></button>
+    <div class="menulist wide" id="attlist" hidden></div>
+  </div>
+  <div class="menu" id="colmenu">
+    <button class="card pill" id="b-collection" type="button" aria-haspopup="menu" aria-expanded="false" hidden><span id="collection-word"></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+    <div class="menulist" id="collist" role="menu" hidden></div>
+  </div>
+  <div class="card icons">
+    <!-- Light or dark: shows the sun while the page is dark, the moon while it is light. -->
+    <button id="b-theme" type="button" class="icon">
+      <svg class="sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8"/></svg>
+      <svg class="moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg>
     </button>
-    <div class="menulist" id="langlist" role="menu" hidden></div>
+    <!-- The language: one globe, which opens a list. No "EN" or "NL" beside
+         it: the page's own words say which language it is. -->
+    <div class="menu" id="langmenu">
+      <button id="b-lang" type="button" class="icon" aria-haspopup="menu" aria-expanded="false" aria-controls="langlist">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a4.5 9 0 0 1 0 18M12 3a4.5 9 0 0 0 0 18"/></svg>
+      </button>
+      <div class="menulist" id="langlist" role="menu" hidden></div>
+    </div>
+    <button id="b-help" type="button" class="icon">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.4a2.5 2.5 0 1 1 3.6 2.3c-.8.5-1.2 1-1.2 1.9M12 16.8v.2"/></svg>
+    </button>
   </div>
 </header>
 
-<div class="app" id="app">
-  <aside id="cat">
-    <p class="intro" id="intro" hidden></p>
-    <input type="search" id="q" autocomplete="off">
-    <div class="filters" id="filters"></div>
-    <div id="list"></div>
-    <div class="foot"><a href="/index.html" id="classic"></a><span id="published"></span></div>
-  </aside>
-  <section id="mapbox">
-    <div id="map"></div>
-    <div class="legend" id="legend"></div>
-    <div class="mapnote" id="mapnote" hidden></div>
-  </section>
-  <section id="tbl"></section>
-  <aside id="card"></aside>
+<aside class="card left" id="left"></aside>
+<section class="card hero" id="hero" hidden></section>
+
+<div class="mapnote card" id="mapnote" hidden></div>
+<div class="basenote card" id="basenote" hidden></div>
+<div class="attribution" id="attribution"></div>
+<div class="card zoom" id="zoom">
+  <button type="button" id="z-in" class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+  <button type="button" id="z-out" class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button>
 </div>
 
-<div id="strip" hidden>
+<div id="strip" class="card" hidden>
   <div class="head">
     <span class="msg" id="stripmsg" aria-live="polite"></span>
     <span class="prog" id="prog"><i id="progbar"></i></span>
@@ -120,13 +137,15 @@
   <pre id="log" hidden></pre>
 </div>
 
-<div class="sheet" id="sharesheet" hidden><div role="dialog" aria-modal="true" aria-labelledby="share-title" id="sharebody"></div></div>
+<div class="sheet" id="sheet" hidden><div class="card" role="dialog" aria-modal="true" aria-labelledby="sheet-title" id="sheetbody"></div></div>
 
 <!-- Shows when a newer version of the published website is online (update.js). -->
 <button type="button" class="main update" id="update-button" hidden>Update available: reload</button>
 
 <script src="vendor/maplibre-gl.js"></script>
 <script src="vendor/pmtiles.js"></script>
+<script src="basemap.js"></script>
+<script src="charts.js"></script>
 <script src="viewer.js"></script>
 <script src="update.js"></script>
 </body>
