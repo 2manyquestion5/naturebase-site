@@ -85,6 +85,10 @@ h1, h2, h3, h4 { margin: 0; }
 .brand { font: 600 20px/1 var(--serif); letter-spacing: -.01em; }
 .rule { width: 1px; height: 22px; background: var(--hairline); }
 .collection { font-size: 13px; color: var(--soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 180px; }
+/* the collection's name is a button in the app (it opens another collection), plain text published */
+button.collection { background: none; padding: 0; min-height: 0; border-radius: 4px; font-weight: 400; display: inline-block; }
+button.collection:hover:not(:disabled) { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+button.collection:disabled { opacity: 1; cursor: default; }
 /* a segmented control: two or three choices in one wash */
 .seg { display: inline-flex; background: var(--wash); border-radius: 10px; padding: 3px; gap: 2px; }
 .seg button { background: none; min-height: 28px; padding: 0 13px; border-radius: 8px; color: var(--soft); font-weight: 500; }
@@ -133,6 +137,10 @@ button.icon:hover { background: var(--wash); }
 .left h1 { font: 500 24px/1.2 var(--serif); letter-spacing: -.01em; }
 .left .group { margin: 18px 22px 6px; }
 .left .foot { padding: 10px 22px 14px; border-top: 1px solid var(--hairline); display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--soft); }
+/* the Data panel's foot in the app: Fetch the N ticked, Update what changed, Check for updates */
+.left .foot.dataacts { gap: 6px; font-size: 13px; color: var(--ink); }
+.left .foot.dataacts button { min-height: 32px; }
+.left .foot.dataacts button.main { min-height: 32px; padding: 0 12px; }
 .left .intro { margin: 0 22px 8px; color: var(--soft); font-size: 12.5px; }
 /* a dataset's row */
 .drow { display: flex; align-items: center; gap: 10px; padding: 0 22px; min-height: 33px; cursor: pointer; }
@@ -162,6 +170,13 @@ button.eye:hover { background: var(--wash-strong); }
 .colourby > button b { font-weight: 600; color: var(--ink); }
 .colourby > button span { overflow: hidden; text-overflow: ellipsis; }
 .colourby .menulist { left: 0; right: 0; top: calc(100% + 4px); max-height: 260px; overflow: auto; }
+/* Keep as default and Back to automatic, under Colour by (the app only, 0.16.0). */
+.defaultacts { margin: 6px 2px 0; font-size: 12.5px; color: var(--soft); }
+.defaultacts .linklike { font-size: 12.5px; }
+/* "by …" on the donut and box plot tiles: the same choice as Colour by. */
+.tileby { margin: -4px 0 6px; align-self: flex-start; }
+.tileby > button { width: auto; min-height: 26px; padding: 0 8px; font-size: 12px; gap: 4px; }
+.tileby .menulist { right: auto; min-width: 200px; }
 .sharebar { display: flex; height: 13px; border-radius: 3px; overflow: hidden; margin: 14px 0 9px; }
 .sharebar i { display: block; height: 100%; min-width: 1px; }
 .legend { display: flex; flex-direction: column; }
@@ -200,21 +215,21 @@ button.eye:hover { background: var(--wash-strong); }
 .choice .sum { color: var(--soft); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; flex: 1; text-align: right; }
 .choice svg { color: var(--label); }
 .choice[aria-expanded=true] svg { transform: rotate(90deg); }
-.hq-inside { padding: 2px 0 12px; }
-.hq-entry { background: var(--raised); box-shadow: var(--shadow-small); border-radius: 10px; padding: 10px 12px; margin: 8px 0; }
-.hq-entry.changed { box-shadow: var(--shadow-small), inset 3px 0 0 var(--attention); }
-.hq-head { display: flex; justify-content: space-between; gap: 8px; }
-.hq-controls { display: flex; flex-direction: column; gap: 7px; margin: 8px 0 4px; }
-.hq-switch, .hq-pick, .hq-number { display: flex; align-items: center; gap: 8px; }
-.hq-name { flex: 1; }
-.hq-number input { width: 92px; }
-.hq-pick select { width: auto; max-width: 200px; }
-.hq-ticks { display: flex; flex-wrap: wrap; gap: 4px 14px; }
-.hq-ticks label { display: flex; align-items: center; gap: 6px; }
-.hq-reason { margin: 6px 0 0; }
-.hq-kinds { margin: 8px 0; font-size: 12.5px; }
-.hq-kinds summary { cursor: pointer; color: var(--soft); }
-.hq-list { margin: 6px 0; padding-left: 18px; }
+.an-inside { padding: 2px 0 12px; }
+.an-entry { background: var(--raised); box-shadow: var(--shadow-small); border-radius: 10px; padding: 10px 12px; margin: 8px 0; }
+.an-entry.changed { box-shadow: var(--shadow-small), inset 3px 0 0 var(--attention); }
+.an-head { display: flex; justify-content: space-between; gap: 8px; }
+.an-controls { display: flex; flex-direction: column; gap: 7px; margin: 8px 0 4px; }
+.an-switch, .an-pick, .an-number { display: flex; align-items: center; gap: 8px; }
+.an-name { flex: 1; }
+.an-number input { width: 92px; }
+.an-pick select { width: auto; max-width: 200px; }
+.an-ticks { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.an-ticks label { display: flex; align-items: center; gap: 6px; }
+.an-reason { margin: 6px 0 0; }
+.an-kinds { margin: 8px 0; font-size: 12.5px; }
+.an-kinds summary { cursor: pointer; color: var(--soft); }
+.an-list { margin: 6px 0; padding-left: 18px; }
 .flag { font-size: 11px; padding: 1px 7px; border-radius: 6px; background: var(--wash); white-space: nowrap; }
 .flag.warn { box-shadow: inset 0 0 0 1px var(--attention); }
 .anfoot { display: flex; align-items: center; gap: 8px; padding: 12px 22px 16px; border-top: 1px solid var(--hairline); }
@@ -392,3 +407,41 @@ body.nocollection .left, body.nocollection #views, body.nocollection .searchcard
   .zoom, .attribution { display: none; }
 }
 @media print { .top, .zoom, #strip { display: none; } }
+
+/* ---- 0.15.0: the analyses as a list, Settings of an analysis, Overview of an analysis */
+.anlist .drow.planned { cursor: default; }
+.anlist .drow.planned:hover { background: none; }
+.anlist .drow.planned .count { font-size: 11.5px; }
+.opened.an .inner { padding-left: 0; }
+.opened.an .question { margin: 8px 0 12px; }
+.opened.an .part { padding: 12px 0 6px; }
+.opened.an .profilerow { margin: 0 0 10px; }
+.an-settings .part { border-top: 1px solid var(--hairline); padding: 14px 0 12px; max-width: 860px; }
+.an-settings .part:first-of-type { border-top: 0; padding-top: 2px; }
+.an-settings .part > .label { display: block; margin-bottom: 10px; }
+.hero .herohead .tools button.icon.x { margin-left: auto; }
+table.an-table { border-collapse: collapse; width: 100%; font-size: 13px; }
+table.an-table th { text-align: left; color: var(--label); font-size: 10.5px; letter-spacing: .06em; text-transform: uppercase; font-weight: 600; padding: 4px 6px; border-bottom: 1px solid var(--hairline); }
+table.an-table td { padding: 5px 6px; border-bottom: 1px solid var(--hairline); }
+table.an-table .num { text-align: right; }
+table.an-table tr.total td { font-weight: 650; border-bottom: 0; }
+table.an-table .sw { display: inline-block; vertical-align: -1px; }
+.an-compare .pair { display: flex; gap: 8px; margin-bottom: 10px; }
+.an-compare .pair select { flex: 1; width: auto; }
+.an-compare .acts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: 12px; }
+.tile .chart.col .classes { font-size: 13px; }
+/* ---- 0.15.0: the Settings card behind the gear */
+.setbox h4 { margin: 14px 0 6px; font-size: 13px; }
+button.gearline { display: grid; grid-template-columns: 1fr auto; grid-template-rows: auto auto; width: 100%; background: none; text-align: left; white-space: normal; padding: 8px 10px; margin: 2px 0; border-radius: 9px; column-gap: 12px; }
+button.gearline:hover { background: var(--wash); }
+button.gearline b { font-weight: 600; }
+button.gearline small { grid-column: 1; color: var(--soft); font-weight: 400; }
+button.gearline svg { grid-column: 2; grid-row: 1 / span 2; align-self: center; color: var(--label); }
+/* the Overview of an analysis: the result and "before and now" side by side, the comparison below them */
+.tiles.an-ov { grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: 1100px; }
+.tiles.an-ov .tile { min-height: 0; }
+.tiles.an-ov .tile .chart.col { justify-content: flex-start; }
+.tiles.an-ov [data-an-tile=compare] { grid-column: 1 / -1; }
+table.an-table td:first-child { white-space: nowrap; }
+/* room at the bottom of an analysis's Settings, so its last controls scroll clear of the strip */
+.hero .herobody.an-settings { padding-bottom: 96px; }

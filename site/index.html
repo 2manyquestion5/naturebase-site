@@ -36,15 +36,19 @@
                     nature in grey, the chosen data in colour inside the
                     study area, its outline, the names on top
     .top            the cards along the top: the brand with the collection
-                    and the two tabs (Data, Analysis); the view switch (Map,
-                    Table, Overview); search; "N need attention"; the
-                    Collection menu; dark mode, the globe and help
+                    (in the app a click opens another collection) and the
+                    two tabs (Data, Analysis); the view switch (Map, Table,
+                    Overview); search; "N need attention"; Export (app);
+                    dark mode, the globe, the gear (Settings) and help
     #left           the left card. Data: "Your data", every dataset with
                     its eye, its count and its state; the opened dataset
-                    explains itself there. Analysis: the chosen analysis
-                    with its question, result, inputs and choices.
-    #hero           instead of the map: a Table of the opened dataset, or
-                    an Overview in charts (of all data, or of one dataset)
+                    explains itself there; at the bottom (app) Fetch the N
+                    ticked, Update what changed, Check for updates.
+                    Analysis: the analyses as a list, the chosen one as a
+                    small card with its question, result and buttons.
+    #hero           instead of the map: a Table of the opened dataset or of
+                    the analysis's result, an Overview (of all data, of one
+                    dataset, or of the analysis), or the analysis's Settings
     #sheet          a card in the middle of the screen for everything that
                     used to be a page of its own: the study area's
                     accounts, the map's look, Publish, Share, Settings, the
@@ -77,7 +81,7 @@
 
 <header class="top" id="top">
   <div class="card brandcard">
-    <b class="brand">naturebase</b><i class="rule" aria-hidden="true"></i><span class="collection" id="collection"></span>
+    <b class="brand">naturebase</b><i class="rule" aria-hidden="true"></i><button type="button" class="collection" id="collection"></button>
     <div class="seg" role="tablist" id="tabs"><button id="t-data" type="button" role="tab"></button><button id="t-analysis" type="button" role="tab"></button></div>
   </div>
   <div class="card seg views" role="group" id="views"><button id="v-map" type="button"></button><button id="v-table" type="button"></button><button id="v-overview" type="button"></button></div>
@@ -91,9 +95,10 @@
     <button class="card pill" id="b-attention" type="button" aria-haspopup="true" aria-expanded="false" hidden><i class="dot attention" aria-hidden="true"></i><span id="attention-text"></span></button>
     <div class="menulist wide" id="attlist" hidden></div>
   </div>
-  <div class="menu" id="colmenu">
-    <button class="card pill" id="b-collection" type="button" aria-haspopup="menu" aria-expanded="false" hidden><span id="collection-word"></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
-    <div class="menulist" id="collist" role="menu" hidden></div>
+  <!-- Export (app only): Publish, and Share as GeoPackage. -->
+  <div class="menu" id="expmenu">
+    <button class="card pill" id="b-export" type="button" aria-haspopup="menu" aria-expanded="false" hidden><span id="export-word"></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+    <div class="menulist" id="explist" role="menu" hidden></div>
   </div>
   <div class="card icons">
     <!-- Light or dark: shows the sun while the page is dark, the moon while it is light. -->
@@ -109,6 +114,10 @@
       </button>
       <div class="menulist" id="langlist" role="menu" hidden></div>
     </div>
+    <!-- Settings: one card for you, for this collection, and how you're using naturebase. -->
+    <button id="b-gear" type="button" class="icon">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+    </button>
     <button id="b-help" type="button" class="icon">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.4a2.5 2.5 0 1 1 3.6 2.3c-.8.5-1.2 1-1.2 1.9M12 16.8v.2"/></svg>
     </button>

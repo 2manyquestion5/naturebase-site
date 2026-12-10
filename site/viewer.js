@@ -15,15 +15,30 @@
 //   a dataset in its     its profile (how much there is of what, inside the
 //   own terms            study area), the column it is coloured by, and
 //                        what its values are called and which colour they
-//                        have (value_labels.csv).
-//   the top cards        the brand with the two tabs (Data, Analysis), the
-//                        view switch (Map, Table, Overview), search, "needs
-//                        attention", the Collection menu.
+//                        have (value_labels.csv). Since 0.16.0 the profile
+//                        holds a view per column (charts, box plot, waffle,
+//                        "largest of", things to know): the card and the
+//                        Overview pick the view of one chosen column.
+//   older data           a published website keeps its data while its page
+//                        is refreshed after every upgrade (harvest publish
+//                        --page-only, by hand), so the page must read data
+//                        published by any version since 0.14.0
+//                        (published.json's made_by): a part the data does
+//                        not have is left out quietly.
+//   the top cards        the brand with the collection's name (in the app a
+//                        click opens another collection) and the two tabs
+//                        (Data, Analysis), the view switch (Map, Table,
+//                        Overview), search, "needs attention", Export (app),
+//                        and the icons: light/dark, the globe, the gear
+//                        (Settings), help.
 //   the left card        Data: "Your data", every dataset with its eye; the
-//                        opened one explains itself. Analysis: the chosen
-//                        analysis with its question, result and choices.
+//                        opened one explains itself; at the bottom (app)
+//                        Fetch the N ticked, Update what changed, Check.
+//                        Analysis: the analyses as a list, the chosen one
+//                        as a small card (question, result, Run, Settings).
 //   the hero             Map, or a card over the map: the Table of the
-//                        opened dataset, or the Overview in charts.
+//                        opened dataset or of the analysis's result, the
+//                        Overview, or the analysis's Settings.
 //   the map              MapLibre, in six fixed layers: the street map
 //                        (basemap.js), protected nature in grey, the
 //                        surroundings, the data in colour inside the study
@@ -31,7 +46,8 @@
 //   the sheets           everything that used to be a page of its own is a
 //                        card in the middle of the screen: About a dataset,
 //                        the accounts, the map's look, Publish, Share,
-//                        Settings, the Guide, starting a collection.
+//                        General, the gear's Settings, the Guide, starting
+//                        a collection.
 //   actions              check, update, share, publish, area, run: they run
 //                        on the server, one at a time, and the strip at the
 //                        bottom shows their progress.
@@ -190,6 +206,8 @@
   const protOff = new Set(); // protection levels whose eye is off ("strict", "network")
   let showMore = false;      // is "N more datasets in the catalogue" open?
   let colourMenu = false;    // is the Colour by list open?
+  let tileMenu = null;       // the Overview tile whose "by …" list is open: "donut", "boxes" or null
+  let madeBy = null;         // published: the version that made the data ("0.14.0"), from published.json
   let panel = null;          // null, or "area": the study area's panel in the left card
   let sheet = null;          // the card in the middle of the screen: { name, ... } or null
   let draft = null;          // the area panel's unsaved area
@@ -294,7 +312,7 @@
   const markColour = row => colour(markToken(row));
   // An analysis is coloured by its classes (the server says how:
   // state.styles). Each class's colour is a line of the theme (--q-high)
-  // and its name one of the page's words (hq_class_high).
+  // and its name the run's own word for it (the card's run.classes).
   const styleOf = id => state?.styles?.[id] || null;
   const tokenOf = (style, group) => (style.colours || "--v-") + group;
   const groupColour = (style, group) => colour(tokenOf(style, group));
@@ -321,6 +339,30 @@
     if (picked && (p.colour_columns.includes(picked) || p.number_columns.includes(picked))) return picked;
     return p.colour_by || null;
   };
+  // Was the data made by this version or later? Published: published.json
+  // says (made_by); in the app the data is always made by the app itself.
+  const dataSince = version => {
+    if (!FILES) return true;
+    const have = String(madeBy || "0").split(".").map(Number), want = version.split(".").map(Number);
+    for (let i = 0; i < 3; i++) if ((have[i] || 0) !== (want[i] || 0)) return (have[i] || 0) > (want[i] || 0);
+    return true;
+  };
+  // The charts that depend on the column the card is coloured by. In a
+  // profile made before 0.16.0 they exist for its own column only.
+  const COLUMN_CHARTS = ["donut", "treemap", "waffle", "boxes"];
+  // The view of one column: the server's (0.16.0), or for an older profile
+  // its one column's charts; another column then gets only what does not
+  // depend on the column, never the old column's numbers.
+  function viewOf(id, column) {
+    const p = profileOf(id); if (!p || p.failed) return null;
+    const wanted = column === undefined ? (colourColumn(id) || "") : (column || "");
+    if (dataSince("0.16.0") && p.views) return p.views[wanted] || p.views[""] || null;
+    if (wanted === (p.colour_by || "")) return { column: p.colour_by || null, charts: p.charts || [], boxes: p.boxes || [], waffle: p.waffle || null, figures: p.figures || [], things: p.things || [], main_chart: p.main_chart, largest_of: p.largest?.value || null };
+    return { column: wanted || null, older: true, charts: (p.charts || []).filter(kind => !COLUMN_CHARTS.includes(kind)), boxes: [], waffle: null,
+             figures: (p.figures || []).map(figure => (figure.key === "largest" ? { ...figure, of: null } : figure)), things: [], main_chart: p.main_chart, largest_of: null };
+  }
+  // The view a dataset shows by default (the catalogue's column, else the app's guess): the Overview of all data.
+  const defaultView = id => viewOf(id, profileOf(id)?.colour_by || "");
   const isNumberColumn = (id, column) => !!profileOf(id)?.numbers?.[column] && !profileOf(id)?.columns?.[column];
   const valuesOf = (id, column) => profileOf(id)?.columns?.[column] || null;
   const labelsOf = (id, column) => state?.labels?.[id]?.[column] || {};
@@ -396,14 +438,17 @@
     document.body.classList.toggle("nocollection", !has);
     document.body.dataset.mode = mode; document.body.dataset.view = view;
     $("collection").textContent = state?.collection?.name || "";
+    // In the app the collection's name opens "Open another collection"; published it is only a name.
+    $("collection").disabled = !CAN.change;
+    $("collection").title = CAN.change ? t("menu_collection") : "";
     $("t-data").textContent = t("tab_data"); $("t-analysis").textContent = t("tab_analysis");
     $("t-data").setAttribute("aria-selected", mode === "data"); $("t-analysis").setAttribute("aria-selected", mode === "analysis");
     $("t-analysis").hidden = !rows.some(row => row.analysis);
-    // The view switch: in the Analysis tab only Map is offered in this version.
+    // The view switch: Map, Table and Overview, in both tabs. (An analysis's
+    // Settings is a fourth view, opened from its card: then none is pressed.)
     for (const [id, name] of [["v-map", "map"], ["v-table", "table"], ["v-overview", "overview"]]) {
       $(id).textContent = t(name === "map" ? "map" : name === "table" ? "table" : "overview");
       $(id).setAttribute("aria-pressed", view === name);
-      $(id).hidden = mode === "analysis" && name !== "map";
     }
     $("q").placeholder = t("search_all");
     $("q").setAttribute("aria-label", t("search_all"));
@@ -411,8 +456,10 @@
     const waiting = CAN.change && mode === "data" ? attentionList() : [];
     $("b-attention").hidden = !waiting.length;
     $("attention-text").textContent = waiting.length === 1 ? t("attention_one") : t("attention_n", { count: fmt(waiting.length) });
-    $("b-collection").hidden = !CAN.change;
-    $("collection-word").textContent = t("collection_menu");
+    // Export: Publish and Share as GeoPackage, only in the app.
+    $("b-export").hidden = !CAN.change || !has;
+    $("export-word").textContent = t("export");
+    $("b-gear").title = t("gear"); $("b-gear").setAttribute("aria-label", t("gear"));
     $("b-lang").title = t("language"); $("b-lang").setAttribute("aria-label", t("language"));
     $("langlist").innerHTML = LANGUAGES.map(([code, name]) =>
       `<button type="button" role="menuitemradio" id="l-${code}" data-lang="${code}" lang="${code}" aria-checked="${lang === code}">${esc(name)}</button>`).join("");
@@ -429,19 +476,11 @@
     $("zoom").hidden = over; $("attribution").hidden = over;
     if (over) { $("mapnote").hidden = true; $("basenote").hidden = true; }
   }
-  // The Collection menu: everything that belongs to the whole collection, not to one dataset.
-  function renderCollectionMenu() {
-    const changed = rows.filter(row => row.new_version || row.needs_area_update).length;
-    const missing = rows.some(row => row.needs_account);
-    const item = (action, label, extra = "") => `<button type="button" role="menuitem" data-do="${action}">${esc(label)}${extra}</button>`;
-    $("collist").innerHTML = [
-      item("update-changed", t("update_changed"), changed ? ` <span class="flag">${fmt(changed)}</span>` : ""),
-      item("check-all", t("check")), '<div class="sep"></div>',
-      item("open-area", t("menu_area")),
-      item("open-accounts", t("accounts"), missing ? ' <i class="dot attention"></i>' : ""),
-      item("open-look", t("menu_look")), '<div class="sep"></div>',
-      item("open-publish", t("menu_publish")), item("open-share", t("share")), '<div class="sep"></div>',
-      item("open-settings", t("menu_settings")), item("open-collection", t("menu_collection"))].join("");
+  // Export: the two ways a collection leaves the app (0.15.0; they were
+  // part of the Collection menu): as a website, and as a GeoPackage file.
+  function renderExportMenu() {
+    const item = (action, label) => `<button type="button" role="menuitem" data-do="${action}">${esc(label)}</button>`;
+    $("explist").innerHTML = [item("open-publish", t("menu_publish")), item("open-share", t("share"))].join("");
   }
   function renderAttention() {
     const label = { fill: t("fix_fill"), update: t("fix_update"), retry: t("fix_retry") };
@@ -548,6 +587,7 @@
         const offered = [...p.colour_columns, ...p.number_columns];
         if (offered.length) body += `<div class="colourby"><button type="button" data-do="colour-menu" aria-haspopup="listbox" aria-expanded="${colourMenu}"><span>${esc(t("colour_by"))} <b>${esc(column ? lower(columnLabel(row.id, column)) : t("colour_none"))}</b></span>${ICON.down}</button>
           ${colourMenu ? `<div class="menulist" role="listbox">${[...offered.map(name => [name, lower(columnLabel(row.id, name))]), ["", t("colour_none")]].map(([name, label]) => `<button type="button" role="option" data-colour-by="${esc(name)}" aria-selected="${name === (column || "")}" aria-checked="${name === (column || "")}">${esc(label)}</button>`).join("")}</div>` : ""}</div>`;
+        body += defaultActs(row, p, column);
         body += column ? legendOf(row, p, column) : placesLegend(row, p);
       }
     }
@@ -564,6 +604,45 @@
         <div class="acts">${canUpdate ? `<button type="button" data-do="update-one">${ICON.update}${esc(t(harvested(row) ? "update" : "fetch"))}</button>` : ""}<button type="button" data-do="open-about">${esc(t("about"))}</button>${download}</div>
       </div></div>`;
   }
+  // Keep as default and Back to automatic (the app only, 0.16.0), under
+  // Colour by. Keep as default shows when the choice differs from what the
+  // dataset shows by default (the catalogue's column, else the app's
+  // guess); Back to automatic when the catalogue names a column. Both write
+  // one cell of catalogue.csv (the dataset's colour_by) and make the profile
+  // again; the change in the collection is the owner's to commit.
+  function defaultActs(row, p, column) {
+    if (!CAN.change || !p.views) return "";        // the app only, where the data is always current
+    const keep = !!column && column !== (p.colour_by || null);
+    const back = p.colour_by_from === "catalogue";
+    if (!keep && !back) return "";
+    return `<div class="defaultacts" id="default-acts">${keep ? `<button type="button" class="linklike" data-do="keep-colour" id="keep-colour">${esc(t("keep_default"))}</button>` : ""}${keep && back ? " · " : ""}${back ? `<button type="button" class="linklike" data-do="auto-colour" id="auto-colour">${esc(t("back_automatic"))}</button>` : ""}</div>`;
+  }
+  async function keepColour(automatic) {
+    const id = sel, column = automatic ? "" : colourColumn(id);
+    if (!id || (!automatic && !column)) return;
+    try { await send("/colour-by", { id, column }); }
+    catch (error) { stripMessage(error.message, "bad"); return; }
+    delete colourChoice[id]; remember("nb-colour-by", colourChoice);
+    delete profiles[id]; rowsPage = null;
+    stripMessage(t(automatic ? "back_automatic_done" : "keep_default_done", { file: "catalogue.csv" }), "ok");
+    renderLeft(); renderHero(); loadProfile(id);
+  }
+  // The datasets "Fetch the N ticked" fetches: ticked, applying to the
+  // study area and never fetched (state will_harvest), and not waiting for
+  // an account (that is "need attention"). Failed ones are retried from
+  // "need attention"; map services are shown, never stored. The server
+  // fetches exactly these (website/viewer.py, fetch_new_ids).
+  let ticking = Promise.resolve(), ticksWaiting = 0;     // the ticks still being saved
+  const waitingToFetch = () => listed().filter(row => row.state === "will_harvest" && row.ticked && row.can_tick && !row.needs_account);
+  // The foot of the Data panel in the app: the three ways the data is kept up to date.
+  function dataActions() {
+    const waiting = waitingToFetch().length;
+    const changed = rows.filter(row => !row.analysis && (row.new_version || row.needs_area_update)).length;
+    return `<div class="foot acts dataacts" id="data-actions">
+      ${waiting ? `<button type="button" class="main" data-do="fetch-new" id="fetch-new">${ICON.update}${esc(t("fetch_new_button", { count: fmt(waiting) }))}</button>` : ""}
+      <button type="button" data-do="update-changed" id="update-changed">${esc(t("update_changed"))}${changed ? ` <span class="flag" id="update-changed-count">${fmt(changed)}</span>` : ""}</button>
+      <button type="button" data-do="check-all" id="check-all">${esc(t("check"))}</button></div>`;
+  }
   function renderData() {
     const all = listed();
     const mine = faces(all.filter(row => harvested(row) || needsAttention(row)));
@@ -578,7 +657,7 @@
     const body = groups.map(group => `<div class="group label">${esc(word(group))}</div>` + mine.filter(row => groupOf(row) === group).map(row => rowLine(row)).join("")).join("");
     const more = rest.length ? `<div class="more"><button type="button" data-do="more" aria-expanded="${showMore}">${esc(t("more_datasets", { count: fmt(rest.length) }))} ${showMore ? ICON.down : ICON.right}</button></div>
       ${showMore ? `<div class="morelist">${rest.map(row => rowLine(row, CAN.change)).join("")}</div>` : ""}` : "";
-    const foot = FILES ? `<div class="foot"><button type="button" class="linklike" data-do="open-fit">${esc(t("fit_button"))}</button><button type="button" class="linklike" data-do="open-setup">${esc(t("setup_button"))}</button>
+    const foot = CAN.change ? dataActions() : FILES ? `<div class="foot"><button type="button" class="linklike" data-do="open-fit">${esc(t("fit_button"))}</button><button type="button" class="linklike" data-do="open-setup">${esc(t("setup_button"))}</button>
       ${state?.download_all ? `<a href="${esc(state.download_all.file)}" download>${esc(t("download_all"))} (${bytes(state.download_all.bytes)})</a>` : ""}
       ${state?.published ? `<span>${esc(t("published_on", { date: state.published }))}</span>` : ""}</div>` : "";
     $("left").innerHTML = `<div class="scroll"><div class="cardhead"><h1>${esc(t("your_data"))}</h1><span class="soft small num" id="harvested-count">${esc(t("n_of_m", { n: fmt(harvestedCount), m: fmt(dataRows().length) }))}</span></div>
@@ -588,102 +667,196 @@
   }
 
 
-  // ------------------------------------------------- the Analysis tab's card
-  // An analysis answers one question and makes its own map. Its card says,
-  // top to bottom: the question, the result inside the study area, the
-  // datasets it was made from (each a link into the Data tab), the choices
-  // that were made (each group opens in place), and at the bottom "Run
-  // again" and what it can't tell.
+  // ------------------------------------------------------ the Analysis tab
+  // The Analysis tab follows the Data tab (0.15.0):
   //
-  // The answer comes from the server (website/analysis.py): the settings
-  // are a list of groups, each a question ("What cuts a green area?") with
-  // its settings. In the app a control saves its change at once; "Run
-  // again" then works the analysis out. Published, the same list is shown
-  // locked, with the values the result was made with.
+  //   the sidebar     where you choose: the analyses as a list, like the
+  //                   datasets; the planned ones greyed, with "next" or
+  //                   "later"
+  //   the small card  the chosen one, summarised: its question, its result
+  //                   (the class bar and the amounts), when it was made, the
+  //                   profile picker (app) and its buttons: Run (app),
+  //                   Settings, What it can't tell
+  //   the views       where you look: Map; Table (the result's rows);
+  //                   Overview (the result, "before and now" in the app,
+  //                   two profiles side by side); and Settings, a large
+  //                   card over the blurred map like Table and Overview
+  //
+  // The page knows no analysis by name. Everything below is drawn from the
+  // card's answer (website/analysis.py), which has the same parts for
+  // every analysis: the question; the result as classes, each with its
+  // name, colour, amount, unit and count; "made from"; the settings in
+  // groups, each group with general extra blocks (a list, a table) and
+  // each field saying when it is shown; what it can't tell; the profiles.
+  //
+  // In the app a control saves its change at once; Run then works the
+  // analysis out (change, Run, look: the map does not follow every
+  // change). Published, the same settings are shown locked, with the
+  // values the result was made with.
   const hasResult = row => (FILES ? row.tables.length > 0 : (row.profiles_with_result || []).includes(profile));
   const num = (value, places = 1) => (value === null || value === undefined ? "–" : Number(value).toLocaleString(lang === "nl" ? "nl-NL" : "en-GB", { maximumFractionDigits: places }));
   // Analyses that are planned but not built yet: named, so the plan shows; they cannot be chosen.
   const PLANNED = [["roles", "next"], ["connections", "later"]];
+  const anLocked = () => !CAN.change || !!details[ana]?.locked;
+  // A count in the analysis's own words ("4 areas"): the card says how.
+  const countText = (d, count) => (d?.count_label || "{count}").replaceAll("{count}", fmt(count));
+  // A class's name and colour on the map and in the Table: from the run's classes.
+  const classOf = (id, value) => (details[id]?.run?.classes || []).find(one => one.id === value) || null;
+  // A result's classes as one bar and a list: colour, name, amount, count.
+  function classesBlock(d, classes, id = "") {
+    if (!classes?.length) return "";
+    return `<div class="classbar" aria-hidden="true">${classes.map(one => `<i style="flex:${Number(one.amount) || 0} 0 0;background:var(${esc(one.colour)})"></i>`).join("")}</div>
+      <div class="classes"${id ? ` id="${id}"` : ""}>${classes.map(one => `<i class="sw" style="background:var(${esc(one.colour)})"></i><span>${esc(one.name)}</span><b class="num">${num(one.amount, 0)} ${esc(one.unit)}</b><span class="soft num">${esc(countText(d, one.count))}</span>`).join("")}</div>`;
+  }
+
+  // The sidebar: every analysis, the chosen one opened as its small card.
   function renderAnalysis() {
     const analyses = rows.filter(row => row.analysis);
-    const row = rowOf(ana), d = details[ana];
-    const pills = `<div class="pills">${analyses.map(one => `<button type="button" data-analysis="${esc(one.id)}" aria-pressed="${one.id === ana}">${esc(title(one))}</button>`).join("")}
-      ${PLANNED.map(([name, when]) => `<span>${esc(t("planned_" + name))} · ${esc(t("planned_" + when))}</span>`).join("")}</div>`;
-    if (!row) { $("left").innerHTML = `<div class="scroll">${pills}</div>`; return; }
-    let body = `<p class="soft">${esc(t("loading"))}</p>`, foot = "";
-    if (d && d.analysis) {
-      const locked = d.locked || !CAN.change, run = d.run, summary = run?.summary;
-      const classes = ["high", "medium", "low"];
-      const area = summary?.area_name || areaName();
-      const result = !run ? `<p class="soft" id="hq-not-run">${esc(t("hq_not_run"))}</p>` : `<div class="classbar" aria-hidden="true">${classes.map(name => `<i style="flex:${summary.hectares[name] || 0} 0 0;background:var(--q-${name})"></i>`).join("")}</div>
-        <div class="classes" id="hq-classes">${classes.map(name => `<i class="sw" style="background:var(--q-${name})"></i><span>${esc(t("hq_class_" + name))}</span><b class="num">${num(summary.hectares[name], 0)} ha</b><span class="soft num">${esc(t("hq_n_areas", { count: fmt(summary.patches[name]) }))}</span>`).join("")}</div>`;
-      // What the run before this one gave: only in the app, where runs are made.
-      const before = run?.previous?.hectares && !locked ? run.previous : null;
-      const change = !before ? "" : `<details class="hq-kinds hq-change" ${jobJustRan ? "open" : ""}><summary>${esc(t("hq_changed_title"))}</summary>
-        <table><thead><tr><th></th><th class="num">${esc(t("hq_before"))} (ha)</th><th class="num">${esc(t("hq_now"))} (ha)</th><th class="num">${esc(t("hq_before"))}</th><th class="num">${esc(t("hq_now"))}</th></tr></thead>
-        <tbody>${classes.map(name => `<tr><td>${esc(t("hq_class_" + name))}</td><td class="num">${num(before.hectares[name], 0)}</td><td class="num">${num(summary.hectares[name], 0)}</td><td class="num">${fmt(before.patches?.[name] ?? 0)}</td><td class="num">${fmt(summary.patches[name])}</td></tr>`).join("")}
-        <tr><td>${esc(t("hq_total"))}</td><td class="num">${num(classes.reduce((sum, name) => sum + (before.hectares[name] || 0), 0), 0)}</td><td class="num">${num(classes.reduce((sum, name) => sum + (summary.hectares[name] || 0), 0), 0)}</td><td class="num">${fmt(before.patches_total ?? classes.reduce((sum, name) => sum + (before.patches?.[name] || 0), 0))}</td><td class="num">${fmt(summary.patches_total)}</td></tr></tbody></table></details>`;
-      const groups = d.groups.map(group => {
-        const open = openGroup === group.id;
-        let inside = "";
-        if (open) {
-          inside = (group.about ? `<p class="soft small">${esc(group.about)}</p>` : "") + group.entries.map(entry => entryBox(entry, locked)).join("");
-          if (group.id === "class") inside = `<div class="box"><b>${esc(t("hq_rule_title"))}</b><ul class="hq-list">${d.rule.map(line => `<li>${esc(line)}</li>`).join("")}</ul></div>` + inside;
-          // Which words of the base map are which kind: shown, and changed in the file.
-          if (group.id === "cuts") inside += `<details class="hq-kinds"><summary>${esc(t("hq_kinds_title"))}</summary><p class="soft small">${esc(t("hq_kinds_hint"))}</p>
-            <table><tbody>${d.kinds.map(kind => `<tr><td>${esc(kind.title)}<br><span class="soft small">${esc(t("hq_layer_" + kind.layer))}</span></td><td class="small">${kind.ways.length ? kind.ways.map(way => esc(way)).join("<br>") : esc(t("hq_kinds_other"))}</td></tr>`).join("")}</tbody></table></details>`;
-          // The five groups of vegetation are this analysis's own choice: here, never in Data.
-          if (group.id === "green") inside += `<details class="hq-kinds"><summary>${esc(t("hq_kinds_title"))}</summary><table><tbody>${d.vegetation.map(one => `<tr><td>${esc(one.title)}</td><td class="small">${esc(one.words.join(", ") || "–")}</td></tr>`).join("")}</tbody></table></details>`;
-        }
-        const changed = group.entries.some(entry => entry.fields.some(one => one.changed));
-        return `<section data-hq-group-box="${esc(group.id)}"><button type="button" class="choice" data-hq-group="${esc(group.id)}" aria-expanded="${open}"><span>${esc(group.question)}${changed ? ` <span class="flag warn">${esc(t("hq_changed_mark"))}</span>` : ""}</span><span class="sum">${esc(group.summary)}</span>${ICON.right}</button>
-          ${open ? `<div class="hq-inside">${inside}</div>` : ""}</section>`;
-      }).join("");
-      // Profiles: named sets of settings. The picker and "save as" only in the app.
-      const profiles_ = locked ? "" : `<div class="profilerow"><select id="hq-profile" aria-label="${esc(t("hq_profile"))}">${(d.profiles || []).map(one => `<option value="${esc(one.id)}" ${one.id === d.profile ? "selected" : ""}>${esc(one.title)}${one.has_result ? "" : ` (${esc(t("hq_profile_no_result"))})`}</option>`).join("")}</select></div>
-        <details class="hq-kinds" id="hq-saving"><summary>${esc(t("hq_save_as"))}</summary><p class="soft small" style="margin:4px 0 6px">${esc(t("hq_save_hint"))}</p>
-          <div class="pair"><input type="text" id="hq-save-name" autocomplete="off" maxlength="60" placeholder="${esc(t("hq_save_name"))}" aria-label="${esc(t("hq_save_as"))}"><button type="button" data-do="hq-save">${esc(t("hq_save"))}</button></div>
-          <p class="small badtext" id="hq-save-err"></p>
-          ${d.profile === "general" && d.changed ? `<p class="small soft" style="margin:8px 0 4px">${esc(t("hq_changed_count", { count: d.changed }))}</p><button type="button" data-do="hq-reset">${esc(t("hq_reset_general"))}</button>` : ""}</details>`;
-      body = `<p class="question" id="hq-question">${esc(d.question)}</p>
-        ${d.stale ? `<div class="notice warn" id="hq-stale">${esc(t("hq_stale"))}</div>` : ""}
-        <div class="part"><span class="label">${esc(area ? t("hq_result_inside", { area }) : t("hq_h_result"))}</span>${result}${change}</div>
-        <div class="part"><span class="label">${esc(t("made_from"))}</span><div class="chips" id="hq-made-from">${d.data.map(one => { const from = rowOf(one.id); return `<button type="button" data-made-from="${esc(one.id)}"><i class="dot ${from ? dotOf(from) : ""}"></i>${esc(from ? title(from) : one.title)}</button>`; }).join("")}</div></div>
-        <div class="part"><span class="label">${esc(t("choices_profile", { profile: d.profile_title || d.profile }))}</span>
-          <p class="small badtext" id="hq-err" style="margin:0"></p><div class="hq-groups">${groups}</div>${profiles_}</div>`;
-      const when = run ? t("hq_ran", { date: shortDay(run.run_at) }) : "";
+    const lines = analyses.map(one => (one.id === ana ? analysisCard(one)
+      : `<div class="drow" data-analysis="${esc(one.id)}" tabindex="0" role="button"><span class="name">${esc(title(one))}</span><i class="dot ${hasResult(one) ? "harvested" : "will_harvest"}"></i></div>`)).join("");
+    const planned = PLANNED.map(([name, when]) => `<div class="drow off planned" aria-disabled="true"><span class="name">${esc(t("planned_" + name))}</span><span class="count">${esc(t("planned_" + when))}</span></div>`).join("");
+    $("left").innerHTML = `<div class="scroll"><div class="cardhead"><h1>${esc(t("an_list"))}</h1></div><div class="anlist" id="an-list">${lines}${planned}</div></div>`;
+  }
+  // The small card: what the chosen analysis asks and found, and what you can do with it.
+  function analysisCard(row) {
+    const d = details[row.id];
+    let body = `<p class="working">${esc(t("loading"))}</p>`;
+    if (d?.audit_problem) body = `<p class="working badtext">${esc(d.audit_problem)}</p>`;
+    else if (d?.analysis) {
+      const locked = anLocked(), run = d.run, area = areaName();
+      const result = !run ? `<p class="soft" id="an-not-run">${esc(t("an_not_run"))}</p>` : classesBlock(d, run.classes, "an-classes");
+      const made = run ? t("an_made", { date: day(run.run_at), profile: d.profile_title || d.profile, seconds: num(run.seconds, 0), mark: run.settings_mark }) : "";
+      const picker = locked ? "" : `<label class="profilerow"><span class="soft small">${esc(t("an_profile"))}</span><select id="an-profile" aria-label="${esc(t("an_profile"))}">${(d.profiles || []).map(one => `<option value="${esc(one.id)}" ${one.id === d.profile ? "selected" : ""}>${esc(one.title)}${one.has_result ? "" : ` (${esc(t("an_profile_no_result"))})`}</option>`).join("")}</select></label>`;
       const download = CAN.download && row.download ? `<a class="button" href="${esc(row.download.file)}" download>${esc(t("download"))}</a>` : "";
-      foot = `<div class="anfoot">${locked ? download : `<button type="button" class="main" data-do="hq-run" ${d.problem ? "disabled" : ""}>${esc(run ? t("hq_run_again") : t("hq_run"))}</button>`}
-        <button type="button" data-do="open-limits">${esc(t("hq_cant_tell"))}</button><span class="when" id="hq-made" title="${esc(run ? t("hq_made", { date: day(run.run_at), profile: d.profile_title, seconds: num(run.seconds, 0), mark: run.settings_mark }) : "")}">${esc(when)}</span></div>
-        ${d.problem && !locked ? `<p class="badtext small" id="hq-problem" style="margin:-8px 22px 12px">${esc(d.problem)}</p>` : ""}`;
-    } else if (d && d.audit_problem) body = `<p class="badtext">${esc(d.audit_problem)}</p>`;
-    $("left").innerHTML = `<div class="scroll">${pills}<div class="an"><h1>${esc(title(row))}</h1>${body}</div></div>${foot}`;
+      body = `<p class="question" id="an-question">${esc(d.question)}</p>
+        ${picker}
+        ${d.stale && !locked ? `<div class="notice warn" id="an-stale">${esc(t("an_stale"))}</div>` : ""}
+        <div class="part"><span class="label">${esc(area ? t("an_result_inside", { area }) : t("an_h_result"))}</span>${result}</div>
+        ${run ? `<p class="soft small" id="an-made" title="${esc(made)}">${esc(t("an_ran", { date: shortDay(run.run_at) }))}</p>` : ""}
+        ${d.problem && !locked ? `<p class="badtext small" id="an-problem">${esc(d.problem)}</p>` : ""}
+        <div class="acts">${locked ? "" : `<button type="button" class="main" data-do="an-run" ${d.problem ? "disabled" : ""}>${esc(run ? t("an_run_again") : t("an_run"))}</button>`}<button type="button" data-do="an-settings" aria-pressed="${view === "settings"}">${esc(t("an_settings"))}</button><button type="button" data-do="open-limits">${esc(t("an_cant_tell"))}</button>${download}</div>`;
+    }
+    return `<div class="opened an" data-opened="${esc(row.id)}">
+      <div class="title"><h2 id="an-title">${esc(title(row))}</h2><span class="grow"></span><i class="dot ${hasResult(row) ? "harvested" : "will_harvest"}"></i></div>
+      <div class="inner">${body}</div></div>`;
+  }
+
+  // Settings: a large card over the blurred map. Made from, the settings
+  // in groups named as questions (one open at a time), Save as and Reset.
+  function renderAnalysisSettings() {
+    const hero = $("hero"), row = rowOf(ana), d = details[ana];
+    const head = `<div class="herohead"><h1 id="an-settings-title">${esc(t("an_settings"))} · ${esc(row ? title(row) : "")}</h1>
+      <span class="soft">${esc(d?.analysis ? t("an_choices_profile", { profile: d.profile_title || d.profile }) : "")}</span>
+      <span class="tools"><button type="button" class="icon x" data-do="an-settings-close" aria-label="${esc(t("close"))}" title="${esc(t("close"))}">${ICON.close}</button></span></div>`;
+    if (!d?.analysis) { hero.innerHTML = head + `<div class="herobody"><p class="empty">${esc(d?.audit_problem || t("loading"))}</p></div>`; return; }
+    const locked = anLocked();
+    const groups = (d.groups || []).map(group => {
+      const open = openGroup === group.id;
+      const inside = !open ? "" : (group.about ? `<p class="soft small">${esc(group.about)}</p>` : "")
+        + (group.extras || []).filter(one => one.kind === "list").map(extraBlock).join("")
+        + group.entries.map(entry => entryBox(entry, locked)).join("")
+        + (group.extras || []).filter(one => one.kind !== "list").map(extraBlock).join("");
+      const changed = group.entries.some(entry => entry.fields.some(one => one.changed));
+      return `<section data-an-group-box="${esc(group.id)}"><button type="button" class="choice" data-an-group="${esc(group.id)}" aria-expanded="${open}"><span>${esc(group.question)}${changed && !locked ? ` <span class="flag warn">${esc(t("an_changed_mark"))}</span>` : ""}</span><span class="sum">${esc(group.summary)}</span>${ICON.right}</button>
+        ${open ? `<div class="an-inside">${inside}</div>` : ""}</section>`;
+    }).join("");
+    // Profiles: "Save as" and "Reset" only in the app; the picker is on the small card.
+    const saving = locked ? `<p class="soft small" id="an-locked">${esc(t("an_locked"))}</p>` : `<details class="an-kinds" id="an-saving"><summary>${esc(t("an_save_as"))}</summary><p class="soft small" style="margin:4px 0 6px">${esc(t("an_save_hint"))}</p>
+        <div class="pair"><input type="text" id="an-save-name" autocomplete="off" maxlength="60" placeholder="${esc(t("an_save_name"))}" aria-label="${esc(t("an_save_as"))}"><button type="button" data-do="an-save">${esc(t("an_save"))}</button></div>
+        <p class="small badtext" id="an-save-err"></p>
+        ${d.profile === "general" && d.changed ? `<p class="small soft" style="margin:8px 0 4px">${esc(t("an_changed_count", { count: d.changed }))}</p><button type="button" data-do="an-reset">${esc(t("an_reset_general"))}</button>` : ""}</details>`;
+    const keep = $("hero").querySelector(".herobody")?.scrollTop || 0;
+    hero.innerHTML = head + `<div class="herobody an-settings">
+      ${d.stale && !locked ? `<div class="notice warn" id="an-stale-settings">${esc(t("an_stale"))}</div>` : ""}
+      <div class="part"><span class="label">${esc(t("made_from"))}</span><div class="chips" id="an-made-from">${(d.data || []).map(one => { const from = rowOf(one.id); return `<button type="button" data-made-from="${esc(one.id)}"><i class="dot ${from ? dotOf(from) : ""}"></i>${esc(from ? title(from) : one.title)}</button>`; }).join("")}</div></div>
+      <div class="part"><span class="label">${esc(t("an_h_choices"))}</span><p class="small badtext" id="an-err" style="margin:0"></p><div class="an-groups">${groups}</div>${saving}</div></div>`;
+    hero.querySelector(".herobody").scrollTop = keep;
+    document.body.dataset.anSettings = ana;
+  }
+  // A group's extra block: a list of sentences, or a table that opens on a click.
+  function extraBlock(block) {
+    if (block.kind === "list") return `<div class="box an-extra"><b>${esc(block.title)}</b><ul class="an-list">${(block.lines || []).map(line => `<li>${esc(line)}</li>`).join("")}</ul></div>`;
+    return `<details class="an-kinds an-extra"><summary>${esc(block.title)}</summary>${block.hint ? `<p class="soft small">${esc(block.hint)}</p>` : ""}
+      <table><tbody>${(block.rows || []).map(one => `<tr><td>${esc(one.cells[0])}${one.sub ? `<br><span class="soft small">${esc(one.sub)}</span>` : ""}</td>${one.cells.slice(1).map(cell => `<td class="small">${String(cell).split("\n").map(esc).join("<br>")}</td>`).join("")}</tr>`).join("")}</tbody></table></details>`;
   }
   function control(entry, one, locked) {
-    const mark = `data-hq-setting="${esc(entry.id)}" data-hq-key="${esc(one.key)}"`, off = locked ? "disabled" : "";
-    const named = one.label ? `<span class="hq-name">${esc(one.label)}</span>` : "";
+    const mark = `data-an-setting="${esc(entry.id)}" data-an-key="${esc(one.key)}"`, off = locked ? "disabled" : "";
+    const named = one.label ? `<span class="an-name">${esc(one.label)}</span>` : "";
     if (one.kind === "switch")
-      return `<label class="hq-switch">${named}<input type="checkbox" role="switch" ${mark} ${one.value ? "checked" : ""} ${off} aria-label="${esc(one.label || entry.label)}"><span>${esc(one.value ? t("hq_yes") : t("hq_no"))}</span></label>`;
+      return `<label class="an-switch">${named}<input type="checkbox" role="switch" ${mark} ${one.value ? "checked" : ""} ${off} aria-label="${esc(one.label || entry.label)}"><span>${esc(one.value ? t("an_yes") : t("an_no"))}</span></label>`;
     if (one.kind === "pick")
-      return `<label class="hq-pick">${named}<select ${mark} ${off} aria-label="${esc(one.label || entry.label)}">${one.choices.map(c => `<option value="${esc(c.value)}" ${c.value === one.value ? "selected" : ""}>${esc(c.label)}</option>`).join("")}</select></label>`;
+      return `<label class="an-pick">${named}<select ${mark} ${off} aria-label="${esc(one.label || entry.label)}">${one.choices.map(c => `<option value="${esc(c.value)}" ${c.value === one.value ? "selected" : ""}>${esc(c.label)}</option>`).join("")}</select></label>`;
     if (one.kind === "ticks")
-      return `<div class="hq-ticks">${one.choices.map(c => `<label><input type="checkbox" ${mark} data-hq-tick="${esc(c.value)}" ${one.value.includes(c.value) ? "checked" : ""} ${off}><span>${esc(c.label)}</span></label>`).join("")}</div>`;
-    const unit = one.unit ? t("hq_unit_" + one.unit) : "";
-    return `<label class="hq-number">${named}<input type="number" ${mark} value="${esc(one.value)}" min="${one.low}" ${one.high !== null && one.high !== undefined ? `max="${one.high}"` : ""} step="${one.whole ? 1 : "any"}" ${off} aria-label="${esc(one.label || entry.label)}"><span>${esc(unit)}</span></label>`;
+      return `<div class="an-ticks">${one.choices.map(c => `<label><input type="checkbox" ${mark} data-an-tick="${esc(c.value)}" ${one.value.includes(c.value) ? "checked" : ""} ${off}><span>${esc(c.label)}</span></label>`).join("")}</div>`;
+    const unit = one.unit ? t("an_unit_" + one.unit) : "";
+    return `<label class="an-number">${named}<input type="number" ${mark} value="${esc(one.value)}" min="${one.low}" ${one.high !== null && one.high !== undefined ? `max="${one.high}"` : ""} step="${one.whole ? 1 : "any"}" ${off} aria-label="${esc(one.label || entry.label)}"><span>${esc(unit)}</span></label>`;
+  }
+  // Is a field shown? The card says when: only while another field of the
+  // same setting has one of the values "in", or none of "not_in".
+  function fieldShown(entry, one) {
+    const when = one.show_when; if (!when) return true;
+    const value = entry.fields.find(other => other.key === when.key)?.value;
+    if (when.in) return when.in.includes(value);
+    if (when.not_in) return !when.not_in.includes(value);
+    return true;
   }
   function entryBox(entry, locked) {
     const changed = entry.fields.some(one => one.changed);
-    // A cut: the width only shows with "cuts when wider than"; whether it
-    // disturbs the core only matters when a piece can be left uncut.
-    const rule = entry.fields.find(one => one.key === "rule")?.value;
-    const fields = entry.fields.filter(one => !(one.key === "wider_than_m" && rule !== "wider_than") && !(one.key === "disturbs_core" && rule === "always"));
-    return `<div class="hq-entry ${changed ? "changed" : ""}" data-hq-entry="${esc(entry.id)}">
-      <div class="hq-head"><b>${esc(entry.label)}</b>${changed ? `<span class="flag warn">${esc(t("hq_changed_mark"))}</span>` : ""}</div>
+    const fields = entry.fields.filter(one => fieldShown(entry, one));
+    return `<div class="an-entry ${changed && !locked ? "changed" : ""}" data-an-entry="${esc(entry.id)}">
+      <div class="an-head"><b>${esc(entry.label)}</b>${changed && !locked ? `<span class="flag warn">${esc(t("an_changed_mark"))}</span>` : ""}</div>
       ${entry.about ? `<p class="soft small">${esc(entry.about)}</p>` : ""}
-      <div class="hq-controls">${fields.map(one => control(entry, one, locked)).join("")}</div>
-      ${entry.reason ? `<p class="small hq-reason"><span class="soft">${esc(t("hq_reason"))}</span> ${esc(entry.reason)}</p>` : ""}
-      ${changed && !locked ? `<button type="button" class="quiet small" data-hq-back="${esc(entry.id)}">↺ ${esc(t("hq_back"))}</button>` : ""}</div>`;
+      <div class="an-controls">${fields.map(one => control(entry, one, locked)).join("")}</div>
+      ${entry.reason ? `<p class="small an-reason"><span class="soft">${esc(t("an_reason"))}</span> ${esc(entry.reason)}</p>` : ""}
+      ${changed && !locked ? `<button type="button" class="quiet small" data-an-back="${esc(entry.id)}">↺ ${esc(t("an_back"))}</button>` : ""}</div>`;
   }
+
+  // Overview of an analysis: the result; in the app also "before and now"
+  // and two profiles side by side. The two profiles' areas are different
+  // shapes, so they are compared per class, never area by area.
+  let compare = { a: null, b: null };
+  function renderAnalysisOverview() {
+    const hero = $("hero"), row = rowOf(ana), d = details[ana];
+    const head = `<div class="herohead"><h1>${esc(row ? title(row) : "")}</h1><span class="soft" id="an-ov-sub">${esc(d?.analysis ? t("an_ov_sub", { profile: d.profile_title || d.profile, area: areaWord() }) : "")}</span></div>`;
+    if (!d?.analysis) { hero.innerHTML = head + `<div class="herobody"><p class="empty">${esc(d?.audit_problem || t("loading"))}</p></div>`; return; }
+    const run = d.run, tiles = [];
+    tiles.push(tile({ title: t("an_h_result"), kindof: t("an_ov_classes"), sub: run ? t("an_ran", { date: shortDay(run.run_at) }) : "",
+      body: `<div class="chart col" id="an-ov-result">${run ? classesBlock(d, run.classes) + (run.total ? `<p class="soft small" style="margin:8px 0 0">${esc(t("an_total"))}: ${num(run.total.amount, 0)} ${esc(run.total.unit)} · ${esc(countText(d, run.total.count))}</p>` : "") : `<p class="soft">${esc(t("an_not_run"))}</p>`}</div>` }, 'data-an-tile="result"'));
+    // Before and now: only in the app, where runs are made.
+    if (!anLocked() && run?.previous_classes?.length) {
+      const before = run.previous_classes, now = run.classes;
+      const lines = now.map(one => { const was = before.find(b => b.id === one.id) || {}; return `<tr><td><i class="sw" style="background:var(${esc(one.colour)})"></i> ${esc(one.name)}</td><td class="num">${num(was.amount, 0)}</td><td class="num">${num(one.amount, 0)}</td><td class="num">${fmt(was.count ?? 0)}</td><td class="num">${fmt(one.count)}</td></tr>`; }).join("");
+      const sum = (list, key) => list.reduce((total, one) => total + (Number(one[key]) || 0), 0);
+      const unit = now[0]?.unit || "";
+      tiles.push(tile({ title: t("an_changed_title"), kindof: t("an_ov_change"), sub: "",
+        body: `<table class="an-table an-change" id="an-change"><thead><tr><th></th><th class="num">${esc(t("an_before"))} (${esc(unit)})</th><th class="num">${esc(t("an_now"))} (${esc(unit)})</th><th class="num">${esc(t("an_before"))}</th><th class="num">${esc(t("an_now"))}</th></tr></thead>
+          <tbody>${lines}<tr class="total"><td>${esc(t("an_total"))}</td><td class="num">${num(sum(before, "amount"), 0)}</td><td class="num">${num(sum(now, "amount"), 0)}</td><td class="num">${fmt(sum(before, "count"))}</td><td class="num">${fmt(sum(now, "count"))}</td></tr></tbody></table>` }, 'data-an-tile="change"'));
+    }
+    // Two profiles side by side: only in the app (published, there is one profile).
+    if (!anLocked()) {
+      const done = (d.profiles || []).filter(one => one.has_result);
+      if (done.length >= 2) {
+        if (!done.some(one => one.id === compare.a)) compare.a = done.find(one => one.id === d.profile)?.id || done[0].id;
+        if (!done.some(one => one.id === compare.b) || compare.b === compare.a) compare.b = done.find(one => one.id !== compare.a).id;
+        const pickOf = side => `<select data-compare="${side}" aria-label="${esc(t("an_compare_" + side))}">${done.map(one => `<option value="${esc(one.id)}" ${one.id === compare[side] ? "selected" : ""}>${esc(one.title)}</option>`).join("")}</select>`;
+        const A = done.find(one => one.id === compare.a), B = done.find(one => one.id === compare.b);
+        const ids = [...new Set([...A.classes, ...B.classes].map(one => one.id))];
+        const cell = (list, id, key) => { const one = list.find(c => c.id === id); return one ? (key === "amount" ? num(one.amount, 0) : fmt(one.count)) : "–"; };
+        const named = id => [...A.classes, ...B.classes].find(one => one.id === id);
+        const unit = A.classes[0]?.unit || "";
+        const show = one => `<button type="button" data-show-profile="${esc(one.id)}">${esc(t("an_show_on_map"))}</button>`;
+        tiles.push(tile({ title: t("an_compare_title"), kindof: t("an_ov_compare"), sub: t("an_compare_sub"),
+          body: `<div class="an-compare" id="an-compare"><div class="pair">${pickOf("a")}${pickOf("b")}</div>
+            <table class="an-table"><thead><tr><th></th><th class="num">${esc(A.title)} (${esc(unit)})</th><th class="num">${esc(t("an_count"))}</th><th class="num">${esc(B.title)} (${esc(unit)})</th><th class="num">${esc(t("an_count"))}</th></tr></thead>
+              <tbody>${ids.map(id => `<tr><td><i class="sw" style="background:var(${esc(named(id).colour)})"></i> ${esc(named(id).name)}</td><td class="num">${cell(A.classes, id, "amount")}</td><td class="num">${cell(A.classes, id, "count")}</td><td class="num">${cell(B.classes, id, "amount")}</td><td class="num">${cell(B.classes, id, "count")}</td></tr>`).join("")}
+              <tr class="total"><td>${esc(t("an_total"))}</td><td class="num">${num(A.total?.amount, 0)}</td><td class="num">${fmt(A.total?.count)}</td><td class="num">${num(B.total?.amount, 0)}</td><td class="num">${fmt(B.total?.count)}</td></tr></tbody></table>
+            <div class="acts"><span class="soft small">${esc(A.title)}</span>${show(A)}<span class="soft small">${esc(B.title)}</span>${show(B)}</div></div>` }, 'data-an-tile="compare"'));
+      } else tiles.push(tile({ title: t("an_compare_title"), kindof: t("an_ov_compare"), sub: "", body: `<p class="soft" id="an-compare-none">${esc(t("an_compare_none"))}</p>` }, 'data-an-tile="compare"'));
+    }
+    hero.innerHTML = head + `<div class="herobody"><div class="tiles an-ov" id="tiles">${tiles.join("")}</div></div>`;
+    document.body.dataset.overview = ana;
+  }
+
   let jobJustRan = false;
   async function analysisSend(path, values) {
     const answer = await send("/analysis" + path, { id: ana, profile, ...values });
@@ -691,7 +864,7 @@
     if (answer.profile && answer.profile !== profile) setProfile(answer.profile);
     if (answer.card) { details[ana] = answer.card; details[ana].language = lang; }
     jobJustRan = false;
-    renderLeft();
+    renderLeft(); renderHero();
     return answer;
   }
   function setProfile(name) {
@@ -700,31 +873,32 @@
   }
   async function changeSetting(el) {
     const d = el.dataset, detail = details[ana];
-    const entry = detail?.groups?.flatMap(group => group.entries).find(one => one.id === d.hqSetting);
-    const one = entry?.fields.find(field => field.key === d.hqKey);
+    const entry = detail?.groups?.flatMap(group => group.entries).find(one => one.id === d.anSetting);
+    const one = entry?.fields.find(field => field.key === d.anKey);
     if (!one) return;
     let value;
     if (one.kind === "switch") value = el.checked;
-    else if (one.kind === "ticks") value = one.choices.map(c => c.value).filter(v => (v === d.hqTick ? el.checked : one.value.includes(v)));
+    else if (one.kind === "ticks") value = one.choices.map(c => c.value).filter(v => (v === d.anTick ? el.checked : one.value.includes(v)));
     else if (one.kind === "number") { value = Number(el.value); if (el.value === "" || !Number.isFinite(value)) { el.value = one.value; return; } }
     else value = el.value;
     try {
       await analysisSend("/setting", { setting: entry.id, key: one.key, value });
       // Keep the keyboard where it was.
-      const again = document.querySelector(`[data-hq-setting="${CSS.escape(entry.id)}"][data-hq-key="${CSS.escape(one.key)}"]${d.hqTick ? `[data-hq-tick="${CSS.escape(d.hqTick)}"]` : ""}`);
+      const again = document.querySelector(`[data-an-setting="${CSS.escape(entry.id)}"][data-an-key="${CSS.escape(one.key)}"]${d.anTick ? `[data-an-tick="${CSS.escape(d.anTick)}"]` : ""}`);
       if (again) again.focus();
-    } catch (error) { renderLeft(); if ($("hq-err")) $("hq-err").textContent = error.message; }
+    } catch (error) { renderHero(); if ($("an-err")) $("an-err").textContent = error.message; }
   }
   async function backToStart(id) {
     const entry = details[ana]?.groups?.flatMap(group => group.entries).find(one => one.id === id);
     if (!entry) return;
     try { for (const one of entry.fields.filter(field => field.changed)) await analysisSend("/setting", { setting: id, key: one.key, value: one.start }); }
-    catch (error) { renderLeft(); if ($("hq-err")) $("hq-err").textContent = error.message; }
+    catch (error) { renderHero(); if ($("an-err")) $("an-err").textContent = error.message; }
   }
+  // Another profile: the card, the Table, the Overview and the map all show it.
   async function chooseProfile(name) {
     setProfile(name); jobJustRan = false;
-    delete details[ana]; rowsPage = null;
-    renderLeft();
+    delete details[ana]; rowsPage = null; rowsQuery.id = null;
+    renderLeft(); renderHero();
     if (mapReady) { removeDataset(ana); drawDatasets(); }
     await loadDetail(ana);
   }
@@ -766,6 +940,8 @@
     const values = { ...about(q.id), offset: q.offset, inside: 1, size: rowsFit(), first: colourColumn(q.id) || "" };
     if (q.search) values.search = q.search;
     if (q.sort) { values.sort = q.sort; if (q.desc) values.desc = 1; }
+    // An analysis's rows, largest first unless another order was chosen (the card names the column).
+    else if (rowOf(q.id)?.analysis && details[q.id]?.order) { values.sort = details[q.id].order.column; if (details[q.id].order.desc) values.desc = 1; }
     if (q.feature !== "") values.feature = q.feature;
     else if (q.inView && mapReady) { const b = map.getBounds(); values.box = [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()].map(v => v.toFixed(5)).join(","); }
     let answer;
@@ -780,6 +956,8 @@
   // who made it, when it entered the source and its number plate. The rest
   // is one click away under "Columns".
   function startColumns(id, columns) {
+    // An analysis: every column, but its reasons only in the page's language.
+    if (rowOf(id)?.analysis) return new Set(columns.filter(name => /^reasons_[a-z]{2}$/.test(name) && name !== "reasons_" + lang));
     const p = profileOf(id) || {};
     const wanted = [columns[0], "nb_size", p.holders?.column, p.dates?.column, "feature_id"].filter(name => name && columns.includes(name));
     const first = [...new Set(wanted)];
@@ -787,7 +965,8 @@
     return new Set(columns.filter(name => !first.includes(name)));
   }
   function renderTable() {
-    const row = rowOf(sel), hero = $("hero");
+    const row = rowOf(subject()), hero = $("hero");
+    const analysis = !!row?.analysis, style = analysis ? styleOf(row.id) : null;
     if (!row) { hero.innerHTML = `<div class="herohead"><h1>${esc(t("table"))}</h1></div><div class="herobody"><p class="empty">${esc(t("table_choose"))}</p></div>`; return; }
     rowsFor(row.id);
     const p = profileOf(row.id), q = rowsQuery, page = rowsPage && rowsPage.id === row.id ? rowsPage : null;
@@ -800,7 +979,7 @@
     if (!page && !rowsLoading) loadRows();
     const column = colourColumn(row.id);
     const unitWord = { ha: t("col_area"), km: t("col_length"), count: t("col_count") }[page?.unit || p?.unit || "ha"];
-    const sub = !page || page.problem ? "" : page.inside
+    const sub = !page || page.problem ? "" : analysis ? t("an_table_sub", { what: countText(details[row.id], page.total), profile: details[row.id]?.profile_title || "" }) : page.inside
       ? t("table_sub", { count: fmt(page.total), area: areaWord() }) + (q.sort && q.sort !== "nb_size" ? "" : " · " + t("table_largest_first"))
       : t("table_sub_all", { count: fmt(page.total) });
     const tools = CAN.sort ? `<div class="tools"><input type="search" class="rows-q" value="${esc(q.search)}" placeholder="${esc(t("rows_search"))}" aria-label="${esc(t("rows_search"))}">
@@ -816,24 +995,28 @@
       const dateColumn = p?.dates?.column;
       // Left to right: what it is, how big, who made it, when, then the rest; its number plate last.
       const place = name => { const at = [page.columns[0], "nb_size", p?.holders?.column, dateColumn].indexOf(name); return at >= 0 ? at : name === (page.key || "feature_id") ? 99 : 10; };
-      const at = page.columns.map((name, i) => [name, i]).filter(([name]) => !hidden.has(name)).sort((a, b) => place(a[0]) - place(b[0]));
+      // An analysis keeps the order of its columns (the card's); a dataset: what it is, its size, who, when.
+      const at = page.columns.map((name, i) => [name, i]).filter(([name]) => !hidden.has(name)).sort((a, b) => (analysis ? a[1] - b[1] : place(a[0]) - place(b[0])));
       const head = at.map(([name]) => {
-        const sorted = (q.sort || (page.inside ? "nb_size" : "")) === name ? ((name === "nb_size" && !q.sort) || q.desc ? " ↓" : " ↑") : "";
+        const sorted = (q.sort || (analysis ? details[row.id]?.order?.column || "" : page.inside ? "nb_size" : "")) === name ? ((name === "nb_size" && !q.sort) || (analysis && !q.sort && details[row.id]?.order?.desc) || q.desc ? " ↓" : " ↑") : "";
         const label = name === "nb_size" ? unitWord : columnLabel(row.id, name);
         const inner = `${esc(label)}${sorted}`;
         return `<th class="${name === "nb_size" ? "num" : ""}">${CAN.sort ? `<button type="button" data-sort="${esc(name)}">${inner}</button>` : `<button type="button" disabled style="opacity:1;cursor:default">${inner}</button>`}</th>`;
       }).join("");
       const cell = (name, value, first) => {
+        // An analysis's class: its colour and its name, as the run calls it.
+        if (style && name === style.column) { const one = classOf(row.id, String(value)); return `<td class="first"><i class="sw" style="background:${one ? `var(${esc(one.colour)})` : colour("--c-other")}"></i>${esc(one ? one.name : String(value ?? ""))}</td>`; }
         if (name === "nb_size") return `<td class="num size"><b>${esc(fmtExact(Number(value)))}</b> ${esc(page.unit === "count" ? "" : page.unit)}</td>`;
         if (first && column === name) { const words = valueWords(row.id, name, value === null || value === undefined || value === "" ? EMPTY_VALUE : String(value)); const fill = valueColour(row.id, name, value === null || value === undefined || value === "" ? EMPTY_VALUE : String(value));
           return `<td class="first"><i class="sw" style="background:${fill}${isPale(fill) ? `;box-shadow:inset 0 0 0 1px ${edgeOf(fill)}` : ""}"></i>${esc(words.own)}<span class="tr">${esc(words.tr)}</span></td>`; }
+        if (analysis && typeof value === "boolean") return `<td>${esc(value ? t("an_yes") : t("an_no"))}</td>`;
         const text = value === null || value === undefined ? "" : String(value);
         if (name === dateColumn || /^\d{4}-\d\d-\d\d[T ]/.test(text)) return `<td class="num" style="text-align:left">${esc(text.slice(0, 10))}</td>`;
         if (/(^|_)id$/.test(name) || name === "version") return `<td class="id" title="${esc(text)}">${esc(text.length > 26 ? text.slice(0, 25) + "…" : text)}</td>`;
         return `<td${text.length > 28 ? ` title="${esc(text.slice(0, 2000))}"` : ""}>${esc(text.slice(0, 200))}</td>`;
       };
       const can = i => page.has_shape && (page.shapes?.[i] || page.boxes?.[i]);
-      const lines = page.rows.map((r, i) => `<tr${i === picked ? ' class="picked"' : ""}${can(i) ? ` data-pick="${i}"` : ""}>${at.map(([name, index], n) => cell(name, r[index], n === 0)).join("")}</tr>`).join("");
+      const lines = page.rows.map((r, i) => `<tr${i === picked ? ' class="picked"' : ""}${can(i) ? ` data-pick="${i}"` : ""}>${at.map(([name, index], n) => cell(name, r[index], n === 0 && !analysis)).join("")}</tr>`).join("");
       body = `<table class="rows" id="rows"><thead><tr>${head}</tr></thead><tbody>${lines}</tbody></table>`;
       const size = page.size || 100, last = Math.max(1, Math.ceil(page.total / size)), now = Math.floor(page.offset / size) + 1;
       const near = [...new Set([1, 2, 3, now - 1, now, now + 1, last].filter(n => n >= 1 && n <= last))].sort((a, b) => a - b);
@@ -904,8 +1087,8 @@
   }
   const shareLegend = (parts, total, text) => `<div class="clegend">${parts.map(one => `<i class="sw" style="background:${one.colour}${isPale(one.colour) ? `;box-shadow:inset 0 0 0 1px ${edgeOf(one.colour)}` : ""}"></i><span>${esc(one.label)}</span><span class="pc num">${esc(text(one, total))}</span>`).join("")}</div>`;
   // One chart as a tile's content: { title, kindof, sub, body, note }.
-  function chartOf(kind, row, p) {
-    const column = p.colour_by, by = column ? lower(columnLabel(row.id, column)) : "";
+  function chartOf(kind, row, p, v) {
+    const column = v?.column || null, by = column ? lower(columnLabel(row.id, column)) : "";
     const whole = fmtAmount(p.total, p.unit), where = areaWord();
     const chart = nbCharts;
     if (kind === "donut") {
@@ -919,7 +1102,7 @@
                body: `<div class="chart col" data-chart="treemap">${chart.treemap({ items: parts.map(one => ({ label: one.label, value: one.size, sub: fmtAmount(one.size, p.unit), colour: one.colour })), label: t("ch_treemap") })}</div>` };
     }
     if (kind === "waffle") {
-      const kept = valuesOf(row.id, column), unit = p.waffle.unit;
+      const kept = valuesOf(row.id, column), unit = v.waffle.unit;
       const list = [...kept.values, ...(kept.empty.count ? [{ value: EMPTY_VALUE, ...kept.empty }] : [])];
       const parts = list.map(one => ({ squares: Math.round(one.count / unit), colour: valueColour(row.id, column, one.value), label: valueName(row.id, column, one.value), count: one.count }));
       return { title: t("ch_waffle"), kindof: t("ch_k_count") + " · " + t("ch_k_waffle"), sub: t("ch_waffle_sub", { count: fmt(p.count), by }),
@@ -940,7 +1123,7 @@
     }
     if (kind === "boxes") {
       return { title: t("ch_boxes"), kindof: t("ch_k_spread") + " · " + t("ch_k_box"), sub: t("ch_boxes_sub"),
-               body: `<div class="chart col" data-chart="boxes">${chart.boxes({ rows: p.boxes.map(one => { const fill = valueColour(row.id, column, one.value); return { ...one, label: valueName(row.id, column, one.value), colour: fill, edge: isPale(fill) ? edgeOf(fill) : "none" }; }), tick: size => fmtSize(size, p.kind), label: t("ch_boxes") })}</div>`,
+               body: `<div class="chart col" data-chart="boxes">${chart.boxes({ rows: v.boxes.map(one => { const fill = valueColour(row.id, column, one.value); return { ...one, label: valueName(row.id, column, one.value), colour: fill, edge: isPale(fill) ? edgeOf(fill) : "none" }; }), tick: size => fmtSize(size, p.kind), label: t("ch_boxes") })}</div>`,
                note: t("ch_boxes_note") };
     }
     if (kind === "holders") {
@@ -969,27 +1152,39 @@
                body: `<div class="chart col" data-chart="ranked">${chart.ranked({ items: r.top.map(one => ({ label: one.value, value: one.count, text: fmt(one.count) })) })}</div>` };
     }
     if (kind === "histogram") {
-      const h = p.numbers[p.histogram];
-      return { title: capital(columnLabel(row.id, p.histogram)), kindof: t("ch_k_spread") + " · " + t("ch_k_histogram"), sub: t("ch_histogram_sub"),
-               body: `<div class="chart col" data-chart="histogram">${chart.histogram({ edges: h.edges, counts: h.counts, tick: value => fmt(Math.round(value * 10) / 10), label: p.histogram })}</div>` };
+      // A lopsided spread has log bins over the values above 0; the values of 0 and below are counted apart.
+      const h = p.numbers[p.histogram], tick = value => fmt(Math.abs(value) >= 100 ? Math.round(value) : Math.round(value * 10) / 10);
+      return { title: capital(columnLabel(row.id, p.histogram)), kindof: t("ch_k_spread") + " · " + t("ch_k_histogram"), sub: t(h.log ? "ch_histogram_log_sub" : "ch_histogram_sub"),
+               body: `<div class="chart col" data-chart="histogram"${h.log ? ' data-log="true"' : ""}>${chart.histogram({ edges: h.edges, counts: h.counts, tick, label: p.histogram })}</div>`,
+               note: h.below ? t("ch_histogram_below", { count: fmt(h.below) }) : "" };
     }
     return { title: title(row), kindof: "", sub: "", body: `<div class="chart col" data-chart="figure"><b class="serif" style="font-size:34px">${esc(p.unit === "count" ? fmt(p.count) : whole)}</b><span class="soft">${esc(t("fig_count", { area: where }))}</span></div>` };
   }
-  const tile = (content, attributes = "") => `<div class="tile" ${attributes}><div class="th"><h3>${esc(content.title)}</h3><span class="kindof">${esc(content.kindof || "")}</span></div><p class="sub">${esc(content.sub || "")}</p>${content.body}${content.note ? `<p class="note">${esc(content.note)}</p>` : ""}</div>`;
+  const tile = (content, attributes = "") => `<div class="tile" ${attributes}><div class="th"><h3>${esc(content.title)}</h3><span class="kindof">${esc(content.kindof || "")}</span></div><p class="sub">${esc(content.sub || "")}</p>${content.by || ""}${content.body}${content.note ? `<p class="note">${esc(content.note)}</p>` : ""}</div>`;
+  // "by …" on the donut and box plot tiles: the columns Colour by offers
+  // that can draw them (the text columns). A choice here is the same as
+  // one under Colour by on the card: one choice for the whole screen.
+  function tileBy(row, p, v, name) {
+    const offered = p.colour_columns || [];
+    if (offered.length < 2 || !v?.column) return "";
+    const open = tileMenu === name;
+    return `<div class="colourby tileby" data-tile-by="${name}"><button type="button" data-do="tile-by" data-which="${name}" aria-haspopup="listbox" aria-expanded="${open}"><span>${esc(t("tile_by"))} <b>${esc(lower(columnLabel(row.id, v.column)))}</b></span>${ICON.down}</button>
+      ${open ? `<div class="menulist" role="listbox">${offered.map(column => `<button type="button" role="option" data-colour-by="${esc(column)}" aria-selected="${column === v.column}" aria-checked="${column === v.column}">${esc(lower(columnLabel(row.id, column)))}</button>`).join("")}</div>` : ""}</div>`;
+  }
   // A sentence worth knowing: its numbers filled in, its values in the reader's language.
-  function thingText(row, p, thing) {
+  function thingText(row, p, thing, column) {
     // A value in the middle of a sentence is written small ("Farm grassland and arable land").
-    const names = Object.fromEntries(Object.entries(thing.names || {}).map(([key, value], i) => [key, i ? lower(valueName(row.id, p.colour_by, value)) : valueName(row.id, p.colour_by, value)]));
+    const names = Object.fromEntries(Object.entries(thing.names || {}).map(([key, value], i) => [key, i ? lower(valueName(row.id, column, value)) : valueName(row.id, column, value)]));
     const key = thing.key === "know_small_pieces" && p.kind === "lines" ? "know_small_pieces_lines" : thing.key === "know_old" && p.kind !== "areas" ? "know_old_other" : thing.key;
-    const text = t(key, { ...thing.values, ...names });
+    const text = t(key, { ...thing.values, ...names, column: column ? lower(columnLabel(row.id, column)) : "" });
     return capital(text);
   }
-  function figureOf(row, p, figure) {
+  function figureOf(row, p, figure, column) {
     const where = areaWord(), km = fmt((state.area?.buffer_metres || 0) / 1000);
     const what = { count: [fmt(figure.value), t("fig_count", { area: where })],
                    total: [fmtAmount(figure.value, figure.unit), t("fig_total_" + p.kind)],
                    median: [fmtSize(figure.value, p.kind), t("fig_median")],
-                   largest: [fmtAmount(figure.value, figure.unit), figure.of ? t("fig_largest_of", { value: lower(valueName(row.id, p.colour_by, figure.of)) }) : t("fig_largest")],
+                   largest: [fmtAmount(figure.value, figure.unit), figure.of && column ? t("fig_largest_of", { value: lower(valueName(row.id, column, figure.of)) }) : t("fig_largest")],
                    old: [pct(figure.value), t(p.kind === "areas" ? "fig_old_area" : "fig_old", { year: figure.year })],
                    inside: [fmtAmount(figure.value, figure.unit), t("fig_inside", { area: where })],
                    frame: [fmtAmount(figure.value, figure.unit), t("fig_frame", { km })],
@@ -1010,12 +1205,14 @@
         const p = profileOf(one.id);
         if (!p) return tile({ title: title(one), body: `<div class="chart col"><span class="soft">${esc(t("working_out"))}</span></div>` }, `role="button" tabindex="0" data-tile="${esc(one.id)}"`);
         if (p.failed) return "";
-        const content = chartOf(p.main_chart, one, p);
+        // Each dataset's saved default (the catalogue's column, else the app's guess), never a card's choice.
+        const v = defaultView(one.id), main = v?.main_chart || p.main_chart;
+        const content = chartOf(main, one, p, v);
         const whole = p.protection && p.frame ? fmtAmount(p.total, p.unit) : fmtAmount(p.unit === "count" ? p.count : p.total, p.unit);
-        const sub = ["versions", "places", "waffle"].includes(p.main_chart) ? content.sub
-          : p.colour_by ? t("ch_by", { total: whole, area: areaWord(), by: lower(columnLabel(one.id, p.colour_by)) }) : t("fact_inside", { count: whole, area: areaWord() });
-        const name = p.main_chart === "versions" && versionsOf(one).length > 1 ? title(one).replace(/[\s,]*\b(19|20)\d\d\b/, "") : title(one);
-        return tile({ ...content, title: name, sub }, `role="button" tabindex="0" data-tile="${esc(one.id)}" data-main="${esc(p.main_chart)}"`);
+        const sub = ["versions", "places", "waffle"].includes(main) ? content.sub
+          : v?.column ? t("ch_by", { total: whole, area: areaWord(), by: lower(columnLabel(one.id, v.column)) }) : t("fact_inside", { count: whole, area: areaWord() });
+        const name = main === "versions" && versionsOf(one).length > 1 ? title(one).replace(/[\s,]*\b(19|20)\d\d\b/, "") : title(one);
+        return tile({ ...content, title: name, sub }, `role="button" tabindex="0" data-tile="${esc(one.id)}" data-main="${esc(main)}"`);
       }).join("");
       hero.innerHTML = `<div class="herohead"><h1>${esc(t("ov_all", { area: areaWord() }))}</h1><span class="soft" id="ov-line">${esc(line)}</span></div>
         <div class="herobody"><div class="tiles" id="tiles">${tiles || `<p class="empty">${esc(t("nothing_harvested"))}</p>`}</div></div>`;
@@ -1027,19 +1224,28 @@
     if (!hasShapes(row)) { hero.innerHTML = head + `<div class="herobody"><p class="empty">${esc(harvested(row) ? t("ov_no_shapes") : t("ov_not_fetched_one"))}</p></div>`; return; }
     if (!p) { hero.innerHTML = head + `<div class="herobody"><p class="empty">${esc(t("working_out"))}</p></div>`; document.body.dataset.overview = ""; return; }
     if (p.failed) { hero.innerHTML = head + `<div class="herobody"><p class="empty badtext">${esc(p.failed)}</p></div>`; return; }
-    // Six tiles at most: the things to know are the last one, when there are any.
-    const tiles = p.charts.slice(0, p.things.length ? 5 : 6).map(kind => tile(chartOf(kind, row, p), `data-chart-tile="${kind}"`)).join("");
-    const things = p.things.length ? tile({ title: t("things_to_know"), body: `<ul class="know" id="things">${p.things.map(thing => `<li data-thing="${thing.key}">${esc(thingText(row, p, thing))}</li>`).join("")}</ul>` }, 'data-chart-tile="things"') : "";
-    hero.innerHTML = head + `<div class="herobody"><div class="figures" id="figures" style="grid-template-columns:repeat(${Math.max(1, p.figures.length)},1fr)">${p.figures.map(figure => figureOf(row, p, figure)).join("")}</div>
+    // One choice for the whole screen: the view of the column the card is
+    // coloured by. Six tiles at most: the things to know are the last one, when there are any.
+    const v = viewOf(row.id) || { column: null, charts: [], figures: [], things: [], boxes: [] };
+    const charts = v.charts.filter(kind => kind !== "histogram" || p.histogram), things0 = v.things || [];
+    const tiles = charts.slice(0, things0.length ? 5 : 6).map(kind => { const content = chartOf(kind, row, p, v); if (kind === "donut" || kind === "boxes") content.by = tileBy(row, p, v, kind); return tile(content, `data-chart-tile="${kind}"`); }).join("");
+    const things = things0.length ? tile({ title: t("things_to_know"), body: `<ul class="know" id="things">${things0.map(thing => `<li data-thing="${thing.key}">${esc(thingText(row, p, thing, v.column))}</li>`).join("")}</ul>` }, 'data-chart-tile="things"') : "";
+    hero.innerHTML = head + `<div class="herobody"><div class="figures" id="figures" style="grid-template-columns:repeat(${Math.max(1, v.figures.length)},1fr)">${v.figures.map(figure => figureOf(row, p, figure, v.column)).join("")}</div>
       <div class="tiles" id="tiles">${tiles}${things}</div></div>`;
     document.body.dataset.overview = row.id;
+    document.body.dataset.overviewBy = v.column || "";
   }
   function renderHero() {
     if (!state?.collection || view === "map") return;
-    if (view === "table") renderTable(); else renderOverview();
+    if (mode === "analysis" && view === "settings") renderAnalysisSettings();
+    else if (view === "table") renderTable();
+    else if (mode === "analysis") renderAnalysisOverview();
+    else renderOverview();
   }
+  // The views: Map, Table, Overview in both tabs; Settings only for an analysis.
   function setView(name) {
-    view = mode === "analysis" ? "map" : name;
+    view = name === "settings" && mode !== "analysis" ? "map" : name;
+    if (view !== "settings") delete document.body.dataset.anSettings;
     columnsMenu = false;
     renderBar(); renderHero();
     if (view === "map" && map) setTimeout(() => map.resize(), 0);
@@ -1047,7 +1253,8 @@
   function setMode(name) {
     if (name === "analysis" && !rows.some(row => row.analysis)) name = "data";
     mode = name;
-    if (mode === "analysis") { view = "map"; ana = ana && rowOf(ana) ? ana : (rows.find(row => row.analysis) || {}).id || null; panel = null; }
+    if (mode === "analysis") { ana = ana && rowOf(ana) ? ana : (rows.find(row => row.analysis) || {}).id || null; panel = null; }
+    if (view === "settings" && mode !== "analysis") view = "map";
     showPicked(null);
     if (popup) popup.remove();
     renderAll();
@@ -1057,6 +1264,7 @@
   // Open a dataset in the Data tab (null: close the opened one).
   async function openDataset(id) {
     mode = "data"; panel = null; colourMenu = false; columnsMenu = false;
+    if (view === "settings") view = "map";
     const row = id ? rowOf(id) : null;
     sel = row ? row.id : null;
     if (row) {
@@ -1154,8 +1362,19 @@
     return { type: "FeatureCollection", features: [{ type: "Feature", properties: {}, geometry: { type: "Polygon", coordinates: [[[-180, -85], [180, -85], [180, 85], [-180, 85], [-180, -85]], ...holes] } }] };
   }
   // What the street map is built from (basemap.js): its kind, the theme's colours, light or dark.
+  // The street map is the collection's choice (Map look, style.toml)
+  // unless the person chose one for themselves under Settings, For you
+  // (0.15.0): remembered in this browser only, never saved in the
+  // collection. On localhost one browser serves every collection, so the
+  // choice holds for all of them; that is meant: it is "for you".
+  const STREETS = ["grey", "pdok", "aerial"];
+  const myStreet = () => { const kept = remembered("nb-street-map", "same"); return STREETS.includes(kept) ? kept : "same"; };
+  // (When PDOK's style files could not be read, the map falls back to a
+  // picture street map, and a choice of one's own cannot be followed.)
+  let noVector = false;
+  const streetKind = () => (myStreet() === "same" || noVector ? look.street_map.kind : myStreet());
   const baseLook = () => ({
-    kind: look.street_map.kind, strength: look.street_map.strength, aerialStrength: look.street_map.aerial_strength,
+    kind: streetKind(), strength: look.street_map.strength, aerialStrength: look.street_map.aerial_strength,
     aerialTiles: look.street_map.aerial_tiles, ownTiles: state?.basemap, ownAttribution: state?.basemap_attribution,
     dark: theme() === "dark", ground: colour("--map"), ink: colour("--ink"), water: colour("--base-water"), glyphs: GLYPHS });
   async function startMap() {
@@ -1166,7 +1385,7 @@
       const answer = await fetch(request.url.slice("nbfont://".length)).catch(() => null);
       return { data: answer && answer.ok ? await answer.arrayBuffer() : new ArrayBuffer(0) };
     });
-    try { await nbBasemap.load(); } catch (error) { look.street_map.kind = "own"; }
+    try { await nbBasemap.load(); } catch (error) { look.street_map.kind = "own"; noVector = true; }
     if (map) return;
     base = nbBasemap.build(baseLook());
     map = new maplibregl.Map({ container: "map", attributionControl: false, center: [6.56, 52.99], zoom: 10, style: base.style });
@@ -1285,7 +1504,7 @@
       paint: { "text-color": text, "text-halo-color": ground, "text-halo-width": 3 } });
     mapReady = true;
     $("map").dataset.base = "ok";
-    $("map").dataset.style = `${theme()} ${look.street_map.kind}`;   // a mark for tests
+    $("map").dataset.style = `${theme()} ${streetKind()}`;   // a mark for tests
     $("attribution").textContent = Object.values(base.style.sources).map(source => source.attribution).filter(Boolean).join(" · ");
     map.getSource("picked").setData(onTop.picked);
     map.getSource("removed").setData(onTop.removed);
@@ -1504,12 +1723,13 @@
     const analysis = rowOf(id)?.analysis;
     // An analysis: the class and its reasons in words come first, the numbers behind them under it.
     const said = feature.properties || {};
-    const why = analysis && said.class ? `<p class="why"><b>${esc(t("hq_class_" + said.class))}</b>: ${esc(said["reasons_" + lang] || said.reasons_en || "")}</p>` : "";
-    const yesNo = value => (value === true || value === "true" ? t("hq_yes") : value === false || value === "false" ? t("hq_no") : String(value).slice(0, 200));
-    const cells = Object.entries(said).filter(([k, v]) => v !== null && v !== "" && k !== "nb_inside" && k !== "mvt_id" && !(analysis && (k.startsWith("reasons_") || k === "class")))
+    const style = analysis ? styleOf(id) : null, picked = style ? classOf(id, said[style.column]) : null;
+    const why = picked ? `<p class="why"><b>${esc(picked.name)}</b>: ${esc(said["reasons_" + lang] || said.reasons_en || "")}</p>` : "";
+    const yesNo = value => (value === true || value === "true" ? t("an_yes") : value === false || value === "false" ? t("an_no") : String(value).slice(0, 200));
+    const cells = Object.entries(said).filter(([k, v]) => v !== null && v !== "" && k !== "nb_inside" && k !== "mvt_id" && !(analysis && (k.startsWith("reasons_") || k === style?.column)))
       .map(([k, v]) => `<tr><td class="soft">${esc(labels[k] || k)}</td><td>${esc(analysis ? yesNo(v) : String(v).slice(0, 200))}</td></tr>`).join("");
     // The column that numbers a dataset's rows; an analysis numbers its green areas.
-    const key = analysis ? "patch_id" : "feature_id";
+    const key = analysis ? (details[id]?.key || "feature_id") : "feature_id";
     const fid = said[key];
     // The pop-up never grows taller than half the map, so MapLibre can
     // always place it above or below the click without cutting it off.
@@ -1546,7 +1766,7 @@
   function openSheet(name, values = {}) {
     sheet = { name, ...values };
     $("sheet").hidden = false;
-    $("sheetbody").className = "card" + (["guide", "about", "settings", "collection"].includes(name) ? " wide" : "");
+    $("sheetbody").className = "card" + (["guide", "about", "settings", "collection", "gear"].includes(name) ? " wide" : "");
     $("sheetbody").scrollTop = 0;
     renderSheet();
     document.body.dataset.sheet = name;
@@ -1560,7 +1780,7 @@
   function renderSheet() {
     if (!sheet) return;
     const draw = { about: renderAbout, accounts: renderAccounts, look: renderLook, publish: renderPublish, settings: renderSettings,
-                   collection: renderCollection, guide: renderGuide, limits: renderLimits }[sheet.name];
+                   collection: renderCollection, guide: renderGuide, limits: renderLimits, gear: renderGear }[sheet.name];
     if (draw) draw();
   }
 
@@ -1793,14 +2013,17 @@
   // reach the app; "Open my naturebase" is an ordinary link to the address
   // where the app's own page is while it runs. The install command comes
   // from the website's maker ([site] install in publish.toml).
-  function openSetup() {
+  const code = text => `<pre class="cmd"><code>${esc(text)}</code></pre>`;
+  // The steps themselves: also shown under Settings, "How you're using naturebase".
+  function setupSteps() {
     const install = state?.install || "";
-    const code = text => `<pre class="cmd"><code>${esc(text)}</code></pre>`;
-    $("sheetbody").innerHTML = `<h2 id="sheet-title">${esc(t("setup_title"))}</h2>
-      <p>${esc(t("setup_text"))}</p><p class="soft">${esc(t("setup_private"))}</p>
+    return `<p>${esc(t("setup_text"))}</p><p class="soft">${esc(t("setup_private"))}</p>
       <ol class="steps"><li>${esc(t("setup_step_install"))}${install ? code(install) : `<br><span class="soft">${esc(t("setup_install_ask"))}</span>`}</li>
         <li>${esc(t("setup_step_start"))}${code("naturebase site")}<span class="soft small">${esc(t("setup_not_found"))}</span></li>
-        <li>${esc(t("setup_step_open"))}<br><a class="button main" id="open-app" href="${APP_ADDRESS}" target="_blank" rel="noopener">${esc(t("setup_open"))}</a><br><span class="soft small">${esc(t("setup_open_hint"))}</span></li></ol>
+        <li>${esc(t("setup_step_open"))}<br><a class="button main" id="open-app" href="${APP_ADDRESS}" target="_blank" rel="noopener">${esc(t("setup_open"))}</a><br><span class="soft small">${esc(t("setup_open_hint"))}</span></li></ol>`;
+  }
+  function openSetup() {
+    $("sheetbody").innerHTML = `<h2 id="sheet-title">${esc(t("setup_title"))}</h2>${setupSteps()}
       <div class="acts"><button type="button" data-do="share-cancel">${esc(t("close"))}</button></div>`;
     sheet = { name: "static" }; $("sheetbody").className = "card"; $("sheet").hidden = false;
     $("sheetbody").querySelector("[data-do=share-cancel]").focus();
@@ -1815,6 +2038,71 @@
       <div class="acts"><button type="button" class="main" data-do="share-cancel">${esc(t("close"))}</button></div>`;
     sheet = { name: "static" }; $("sheetbody").className = "card"; $("sheet").hidden = false;
     $("sheetbody").querySelector("[data-do=share-cancel]").focus();
+  }
+
+  // ------------------------------------------------------- the Settings card
+  // The gear (0.15.0): one card for every setting, on the website and in
+  // the app. A setting changes things either for you (remembered in this
+  // browser: a visitor may change these) or for the collection (saved in
+  // its folder, seen by everyone, also when published: only in the app).
+  //
+  //   For you                 the street map (the collection's choice, or
+  //                           one of your own), light or dark, the language;
+  //                           the last two are also the top bar's buttons
+  //   For this collection     the four panels that change the collection:
+  //                           Study area, Accounts, Map look, General (app)
+  //   How you're using        the public showcase, or your own private copy:
+  //   naturebase              how to get one, where its data lives
+  //
+  // The three ways in to the last part (the gear, the two links at the
+  // bottom of the website's Data panel, the Guide's start page in the app)
+  // lead to the same content: setupSteps, storageText.
+  async function openGear(part) {
+    openSheet("gear", { part: part || "", told: null });
+    if (part) { const box = $(part === "use" ? "gear-use" : "gear-you"); if (box) box.scrollIntoView({ block: "start" }); }
+    // In the app: which storage this collection uses now (the same facts General shows).
+    if (!FILES && state?.collection) {
+      try { sheet.told = await site("/settings"); } catch (error) { sheet.problem = error.message; }
+      if (sheet?.name === "gear") { const top = $("sheetbody").scrollTop; renderSheet(); $("sheetbody").scrollTop = top; }
+    }
+  }
+  const choice = (name, value, checked, label, about = "", extra = "") => `<label class="radio"><input type="radio" name="${name}" value="${esc(value)}" ${checked ? "checked" : ""} ${extra}><span><b>${esc(label)}</b>${about ? `<small>${esc(about)}</small>` : ""}</span></label>`;
+  // Where the data lives: one GeoPackage file, or PostGIS.
+  const storageText = () => `<h4>${esc(t("use_storage_title"))}</h4><ul class="fits"><li><b>${esc(t("use_gpkg"))}</b> ${esc(t("use_gpkg_about"))}</li><li><b>${esc(t("use_postgis"))}</b> ${esc(t("use_postgis_about"))}</li></ul>`;
+  function renderGear() {
+    const mine = myStreet(), collectionKind = look?.street_map?.kind || "grey";
+    const own = state?.own_basemap || collectionKind === "own";
+    const collectionWord = own ? t("gear_street_own") : t("look_" + collectionKind);
+    const you = `<section class="setbox" id="gear-you"><h3 style="margin-top:0">${esc(t("gear_for_you"))}</h3><p class="soft small">${esc(t("gear_for_you_about"))}</p>
+      <h4>${esc(t("gear_street"))}</h4><div id="gear-street">
+        ${choice("my-street", "same", mine === "same", t("gear_street_same"), t("gear_street_same_about", { kind: lower(collectionWord) }), "data-my-street=\"same\"")}
+        ${STREETS.map(kind => choice("my-street", kind, mine === kind, t("look_" + kind), t("look_" + kind + "_about"), `data-my-street="${kind}"`)).join("")}</div>
+      <h4>${esc(t("gear_theme"))}</h4><div id="gear-theme">${["light", "dark"].map(name => choice("my-theme", name, theme() === name, t("gear_theme_" + name), "", `data-my-theme="${name}"`)).join("")}</div>
+      <h4>${esc(t("gear_language"))}</h4><div id="gear-language">${LANGUAGES.map(([code, name]) => choice("my-language", code, lang === code, name, "", `data-my-language="${code}" lang="${code}"`)).join("")}</div>
+      ${CAN.change ? `<p class="soft small" id="gear-language-hint">${esc(t("gear_language_hint"))}</p>` : ""}</section>`;
+    const entry = (action, label, about) => `<button type="button" class="gearline" data-do="${action}"><b>${esc(label)}</b><small>${esc(about)}</small>${ICON.right}</button>`;
+    const collection = !CAN.change ? "" : `<section class="setbox" id="gear-collection"><h3 style="margin-top:0">${esc(t("gear_for_collection"))}</h3><p class="soft small">${esc(t("gear_for_collection_about"))}</p>
+      ${entry("open-area", t("menu_area"), t("gear_area_about"))}${entry("open-accounts", t("accounts"), t("gear_accounts_about"))}
+      ${entry("open-look", t("menu_look"), t("gear_look_about"))}${entry("open-settings", t("menu_settings"), t("gear_general_about"))}</section>`;
+    let use;
+    if (FILES) use = `<h4>${esc(t("use_showcase"))}</h4><p>${esc(t("use_showcase_about"))}</p>
+      <h4>${esc(t("use_own_copy"))}</h4>${setupSteps()}${storageText()}
+      <p><button type="button" class="linklike" data-do="open-fit">${esc(t("fit_button"))}</button></p>`;
+    else {
+      const storage = sheet.told?.storage;
+      const now = !storage ? `<p class="soft">${esc(sheet.problem || t("loading"))}</p>`
+        : `<dl class="facts" id="gear-storage"><dt>${esc(t("use_storage_now"))}</dt><dd><b>${esc(ts("storage_" + storage.kind))}</b></dd>
+            ${storage.kind === "postgis" ? `<dt>${esc(ts("settings_storage_where"))}</dt><dd><code>${esc(String(storage.where).replace(/^PostGIS[:,]?\s*/i, ""))}</code></dd>` : `<dt>${esc(ts("settings_storage_file"))}</dt><dd><code>${esc(storage.gpkg_path)}</code></dd>`}</dl>
+          <p class="soft small">${esc(t("use_switch", { kind: ts("storage_" + storage.other) }))}</p>${code("naturebase storage copy --to " + storage.other)}`;
+      use = `<h4>${esc(t("use_own_copy_here"))}</h4><p>${esc(t("use_own_copy_here_about"))}</p>${now}${storageText()}`;
+    }
+    $("sheetbody").innerHTML = `${closeButton()}<h2 id="sheet-title">${esc(t("gear"))}</h2>${you}${collection}
+      <section class="setbox" id="gear-use"><h3 style="margin-top:0">${esc(t("gear_use"))}</h3>${use}</section>`;
+  }
+  function chooseStreet(kind) {
+    if (kind === "same") { try { localStorage.removeItem("nb-street-map"); } catch (e) { /* no storage */ } }
+    else remember("nb-street-map", kind);
+    setBase();
   }
 
   // The map's look: the two choices that are still a choice (style.toml).
@@ -1855,16 +2143,16 @@
       ${!told ? `<p class="soft">${esc(t("loading"))}</p>` : told.problem ? `<p class="notice warn" id="publish-problem">${esc(told.problem)}</p>`
         : `<h3>${esc(t("publish_list", { file: told.file }))}</h3><ul id="publish-list">${told.listed.map(one => `<li>${esc(one.title)}</li>`).join("")}</ul>
            <h3><label for="publish-folder">${esc(t("publish_folder"))}</label></h3><input type="text" id="publish-folder" autocomplete="off" value="${esc(sheet.folder || "")}" placeholder="${esc(t("publish_folder_hint"))}">
-           <p class="small soft">${esc(t("publish_note"))}</p><p class="small badtext" id="publish-err"></p>
+           <p class="small soft">${esc(t("publish_upgrades"))}</p><p class="small soft">${esc(t("publish_note"))}</p><p class="small badtext" id="publish-err"></p>
            <div class="acts"><button type="button" class="main" data-do="publish-now">${esc(t("publish_do"))}</button></div>`}`;
   }
 
   // What an analysis can't tell, and the rule it follows.
   function renderLimits() {
     const d = details[ana] || {};
-    $("sheetbody").innerHTML = `${closeButton()}<h2 id="sheet-title">${esc(t("hq_cant_tell"))}</h2>
-      <ul id="hq-limits">${(d.limits || []).map(line => `<li>${esc(line)}</li>`).join("")}</ul>
-      <h3>${esc(t("hq_h_choices"))}</h3><ul id="hq-rule">${(d.rule || []).map(line => `<li>${esc(line)}</li>`).join("")}</ul>
+    $("sheetbody").innerHTML = `${closeButton()}<h2 id="sheet-title">${esc(t("an_cant_tell"))}</h2>
+      <ul id="an-limits">${(d.limits || []).map(line => `<li>${esc(line)}</li>`).join("")}</ul>
+      <h3>${esc(t("an_h_choices"))}</h3><ul id="an-rule">${(d.rule || []).map(line => `<li>${esc(line)}</li>`).join("")}</ul>
       ${d.about ? `<p class="soft">${esc(d.about)}</p>` : ""}`;
   }
 
@@ -1899,7 +2187,7 @@
           ${told.keys.map(key => `<div class="key" data-key="${esc(key.name)}"><b>${esc(key.label)}</b> <span class="flag ${key.set ? "" : "warn"}">${esc(key.set ? ts("key_set") : ts("key_not_set"))}</span> <code>${esc(key.shown)}</code>
             <p class="soft small" style="margin:2px 0 4px">${esc(key.about)} ${linked(key.where)}</p>
             <div class="pair"><input type="${key.secret ? "password" : "text"}" id="set-key-${esc(key.name)}" placeholder="${esc(ts("key_new_value"))}" autocomplete="off" aria-label="${esc(key.label)}"><button type="button" data-set-key="${esc(key.name)}">${esc(ts("save"))}</button></div></div>`).join("")}</div>
-        <div class="setbox" id="settings-language"><h3 style="margin-top:0">${esc(ts("settings_language"))}</h3><p class="soft">${esc(ts("settings_language_about"))}</p>
+        <div class="setbox" id="settings-language"><h3 style="margin-top:0">${esc(ts("settings_language"))}</h3><p class="soft">${esc(ts("settings_language_about"))}</p><p class="soft small" id="settings-language-hint">${esc(t("general_language_hint"))}</p>
           <select id="collection-language" style="width:auto">${told.languages.map(code => `<option value="${code}"${code === told.collection.language ? " selected" : ""}>${code === "nl" ? "Nederlands" : "English"}</option>`).join("")}</select></div>`;
     }
     const app = told.app_settings;
@@ -1986,6 +2274,8 @@
       // told.html is made on the server from Markdown and cleaned there
       // (core/markdown_text.py): only harmless tags are left in it.
       if (told.html) body += `<div class="made">${told.html}</div>`;
+      // The start page leads to "How you're using naturebase" in Settings (0.15.0).
+      if (sheet.part === "start") body += `<p class="notice" id="guide-use"><button type="button" class="linklike" data-do="open-gear-use">${esc(t("guide_use_link"))}</button> ${esc(t("guide_use_about"))}</p>`;
     }
     $("sheetbody").innerHTML = `${closeButton()}<h2 id="sheet-title">${esc(t("help"))}</h2>
       <div class="guide"><nav id="guide-parts">${guide.parts.map(one => `<button type="button" data-guide-part="${esc(one.id)}" aria-pressed="${one.id === sheet.part}"><b>${esc(one.title)}</b><small>${esc(one.about)}</small></button>`).join("")}</nav>
@@ -2045,8 +2335,13 @@
     if (told.action === "area_set") return result.failed ? t("failed") : t("area_saved");
     if (told.action === "share") return result.failed ? t("failed") : t("shared", { file: result.file || "", count: fmt((result.datasets || []).length) });
     if (told.action === "publish") return result.failed ? t("failed") : t("published_done", { folder: result.folder || "", count: fmt((result.datasets || []).length) });
-    if (told.action === "habitat") return result.failed || !result.summary ? t("failed") : t("hq_done", { profile: result.profile, patches: fmt(result.summary.patches_total),
-      high: num(result.summary.hectares.high, 0), medium: num(result.summary.hectares.medium, 0), low: num(result.summary.hectares.low, 0) });
+    if (told.action === "habitat") return result.failed ? t("failed") : result.said || t("done");
+    if (told.action === "fetch_new") {
+      const done = (result.done || []).length + (result.skipped || []).length, failedList = result.failed || [];
+      if (result.stopped) return t("stopped_summary", { done: fmt(done), left: fmt((result.not_done || []).length) });
+      if (!done && !failedList.length) return t("fetch_new_none");
+      return failedList.length ? t("update_failed", { done: fmt(done), failed: fmt(failedList.length), ids: failedList.join(", ") }) : t("fetch_new_done", { done: fmt(done) });
+    }
     if (["update", "update_all", "clean"].includes(told.action)) {
       const done = (result.done || []).length + (result.skipped || []).length, failedList = result.failed || [];
       if (result.stopped) return t("stopped_summary", { done: fmt(done), left: fmt((result.not_done || []).length) });
@@ -2069,6 +2364,7 @@
     if (!id) return;
     try {
       details[id] = await ask("/dataset", about(id)); details[id].language = lang;
+      olderResult(id, details[id]);
       // A remembered profile that is no longer in the file: the server answered for another one.
       if (details[id].analysis && !FILES && details[id].profile !== profile) setProfile(details[id].profile);
     }
@@ -2077,6 +2373,25 @@
     if (sheet?.name === "about" && sheet.id === id) renderSheet();
     const row = rowOf(id);
     if (row && row.kind === "view" && mapReady) { removeDataset(id); drawDatasets(); }
+  }
+  // An analysis card published before 0.15.0 has its result as sums per
+  // class (run.summary) and no list of classes. The look (state.styles)
+  // names the classes, their colours and their words, so the result is
+  // still shown; nothing the data does not have is made up.
+  function olderResult(id, d) {
+    const run = d?.run, style = styleOf(id), sums = run?.summary?.hectares;
+    if (dataSince("0.15.0") || !d?.analysis || !run || run.classes || !style || !sums) return;
+    const counts = run.summary.patches || {};
+    run.classes = style.groups.filter(group => group.id in sums).map(group => ({ id: group.id, name: groupWordOf(style, group.id), colour: tokenOf(style, group.id), amount: sums[group.id] || 0, unit: "ha", count: counts[group.id] || 0 }));
+    run.total = { amount: Object.values(sums).reduce((sum, one) => sum + (Number(one) || 0), 0), unit: "ha", count: run.summary.patches_total ?? Object.values(counts).reduce((sum, one) => sum + one, 0) };
+  }
+  // Which version of naturebase made the published data (published.json's
+  // made_by, "naturebase 0.14.0"); in the app the data is always current.
+  async function loadMadeBy() {
+    if (!FILES || madeBy !== null) return;
+    try { const told = await (await fetch(ANSWERS + "../published.json", { cache: "no-cache" })).json(); madeBy = (String(told.made_by || "").match(/\d+\.\d+(\.\d+)?/) || [""])[0]; }
+    catch (error) { madeBy = ""; }
+    document.body.dataset.madeBy = madeBy;
   }
   let started = false;
   async function reload(fit) {
@@ -2087,6 +2402,7 @@
         rows = catalogue.rows; hasArea = catalogue.has_area;
       }
     } catch (error) { stripMessage(error.message, "busy"); return; }
+    await loadMadeBy();
     lastStamp = state.stamp; lastFinished = state.finished;
     if (!state.collection) return renderNoCollection();
     if (sel && !rowOf(sel)) sel = null;
@@ -2147,8 +2463,19 @@
     }, 3000);
   }
 
+  // The page's language: the globe's list, or Settings, For you.
+  async function setLanguage(code) {
+    if (!isLanguage(code) || code === lang) return;
+    lang = code; try { localStorage.setItem("nb-lang", lang); } catch (e) { /* no storage */ } details = {};
+    if (sheet?.name === "accounts") accounts = await ask("/accounts");
+    if (sheet && ["settings", "guide", "collection", "publish"].includes(sheet.name)) closeSheet();
+    hiddenColumns[ana] = undefined; rowsPage = null;
+    renderAll(); if (mapReady) setBase();
+    await Promise.all([sel, mode === "analysis" ? ana : null].filter(Boolean).map(loadDetail));
+  }
+
   // -------------------------------------------------------------- events
-  const MENUS = [["langmenu", "langlist", "b-lang"], ["colmenu", "collist", "b-collection"], ["attmenu", "attlist", "b-attention"]];
+  const MENUS = [["langmenu", "langlist", "b-lang"], ["expmenu", "explist", "b-export"], ["attmenu", "attlist", "b-attention"]];
   function closeMenus(except) {
     for (const [menu, list, button] of MENUS) if (menu !== except) { $(list).hidden = true; $(button).setAttribute("aria-expanded", "false"); }
     if (except !== "searchmenu") $("found").hidden = true;
@@ -2165,25 +2492,32 @@
     const inMenu = event.target.closest(".menu");
     closeMenus(inMenu ? inMenu.id : null);
     if (colourMenu && !event.target.closest(".colourby")) { colourMenu = false; renderLeft(); }
+    if (tileMenu && !event.target.closest(".tileby")) { tileMenu = null; renderHero(); }
     if (columnsMenu && !event.target.closest("#columnlist, [data-do=columns-menu]")) { columnsMenu = false; if (view === "table") renderTable(); }
     if (event.target === $("sheet")) { closeSheet(); return; }
     const el = event.target.closest("button, .drow, [data-tile], tr[data-pick], input[type=checkbox], input[type=radio], a");
     if (!el || el.tagName === "A" || el.disabled) return;
     const d = el.dataset;
     try {
-      if (d.tick) { event.stopPropagation(); await send("/tick", { id: d.tick, on: el.checked }); await reload(false); return; }
-      if (d.relevant) { await send("/relevant", { id: d.relevant, on: el.checked }); const row = rowOf(d.relevant); if (row) row.relevant = el.checked; return; }
-      if (d.share !== undefined || el.id === "share-raw" || d.rowsView !== undefined || d.column !== undefined || d.lookKind || d.lookLabels !== undefined) return;   // handled when they change
-      // The globe's list: a language was picked.
-      if (d.lang) {
-        closeMenus();
-        if (!isLanguage(d.lang) || d.lang === lang) return;
-        lang = d.lang; try { localStorage.setItem("nb-lang", lang); } catch (e) { /* no storage */ } details = {};
-        if (sheet?.name === "accounts") accounts = await ask("/accounts");
-        if (sheet && ["settings", "guide", "collection", "publish"].includes(sheet.name)) closeSheet();
-        renderAll(); if (mapReady) setBase(); $("b-lang").focus();
-        await Promise.all([sel, mode === "analysis" ? ana : null].filter(Boolean).map(loadDetail)); return;
+      if (d.tick) {
+        event.stopPropagation();
+        // The count on "Fetch the N ticked" follows the tick at once; the server then says what holds.
+        const row = rowOf(d.tick);
+        const on = el.checked;
+        if (row) { row.ticked = on; if (row.state === "will_harvest" || row.state === "not_chosen") row.state = on ? "will_harvest" : "not_chosen"; renderLeft(); }
+        // Ticks are saved one after another (saving one takes a moment, and
+        // the collection is busy meanwhile); after the last the page reads
+        // what holds, also when one was refused.
+        ticksWaiting += 1;
+        ticking = ticking.then(() => send("/tick", { id: d.tick, on })).catch(error => stripMessage(error.message, "busy"))
+          .then(async () => { ticksWaiting -= 1; if (!ticksWaiting) await reload(false); });
+        return;
       }
+      if (d.relevant) { await send("/relevant", { id: d.relevant, on: el.checked }); const row = rowOf(d.relevant); if (row) row.relevant = el.checked; return; }
+      if (d.share !== undefined || el.id === "share-raw" || d.rowsView !== undefined || d.column !== undefined || d.lookKind || d.lookLabels !== undefined
+          || d.myStreet || d.myTheme || d.myLanguage) return;   // handled when they change
+      // The globe's list: a language was picked.
+      if (d.lang) { closeMenus(); await setLanguage(d.lang); $("b-lang").focus(); return; }
       // An eye: show or hide a dataset on the map (protection: its grey frame).
       if (d.eye) {
         event.stopPropagation();
@@ -2204,10 +2538,10 @@
         setView("table"); return;
       }
       // The left card: open a dataset (a click on the opened one's name closes it), another version, a column to colour by.
-      if (el.matches(".drow")) { await openDataset(el.dataset.id); return; }
+      if (el.matches(".drow") && d.id) { await openDataset(el.dataset.id); return; }
       if (d.version) { await openDataset(d.version); return; }
       if (d.colourBy !== undefined) {
-        colourMenu = false;
+        colourMenu = false; tileMenu = null;
         if (d.colourBy === (profileOf(sel)?.colour_by || "")) delete colourChoice[sel]; else colourChoice[sel] = d.colourBy || "-";
         remember("nb-colour-by", colourChoice);
         rowsPage = null; renderLeft(); renderHero(); drawDatasets(); document.body.dataset.colourBy = colourColumn(sel) || ""; return;
@@ -2215,8 +2549,10 @@
       if (d.found) { closeMenus(); if (sheet) closeSheet(); $("q").value = ""; setView(view === "table" ? "table" : "map"); await openDataset(d.found); const card = $("left").querySelector("[data-opened]"); if (card) card.scrollIntoView({ block: "nearest" }); return; }
       if (d.place !== undefined) { const place = places[Number(d.place)]; closeMenus(); if (place && map) { setView("map"); opening = false; map.flyTo({ center: place.at, zoom: { gemeente: 11, woonplaats: 12.5, wijk: 13.5, buurt: 14.5, weg: 15.5 }[place.kind] || 13 }); } return; }
       if (d.tile) { await openDataset(d.tile); setView("overview"); return; }
-      if (d.analysis) { ana = d.analysis; setMode("analysis"); return; }
-      if (d.madeFrom) { await openDataset(d.madeFrom); return; }
+      if (d.analysis) { ana = d.analysis; rowsPage = null; setMode("analysis"); return; }
+      if (d.madeFrom) { await openDataset(d.madeFrom); setView("map"); return; }
+      // Overview's compare: show one of the two profiles on the map (it becomes the chosen one everywhere).
+      if (d.showProfile) { setView("map"); await chooseProfile(d.showProfile); return; }
       // "Needs attention": each line has its one fix.
       if (d.fix) {
         closeMenus();
@@ -2224,9 +2560,10 @@
         await startAction("/run", { action: "update", id: d.fixId }); return;
       }
       // The analysis card: open one group of settings (and close the one that was open), put a setting back.
-      if (d.hqGroup) { openGroup = openGroup === d.hqGroup ? null : d.hqGroup; renderLeft(); const box = document.querySelector(`[data-hq-group-box="${CSS.escape(d.hqGroup)}"]`); if (box && openGroup) box.scrollIntoView({ block: "nearest" }); return; }
-      if (d.hqBack) { await backToStart(d.hqBack); return; }
-      if (d.hqSetting) return;        // a control of the analysis card: handled when its value changes
+      // Settings of an analysis: open one group (and close the one that was open), put a setting back.
+      if (d.anGroup) { openGroup = openGroup === d.anGroup ? null : d.anGroup; renderHero(); const box = document.querySelector(`[data-an-group-box="${CSS.escape(d.anGroup)}"]`); if (box && openGroup) box.scrollIntoView({ block: "nearest" }); return; }
+      if (d.anBack) { await backToStart(d.anBack); return; }
+      if (d.anSetting || d.compare) return;        // a control: handled when its value changes
       if (d.tab) { tab = d.tab; renderSheet(); return; }
       if (d.addPart !== undefined) { const s = suggestions[Number(d.addPart)]; draft.parts.push({ kind: s.kind, name: s.name, code: s.code }); suggestions = []; renderArea(); $("placeq").focus(); previewSoon(); return; }
       if (d.removePart !== undefined) { draft.parts.splice(Number(d.removePart), 1); renderArea(); previewSoon(); return; }
@@ -2250,14 +2587,20 @@
         case "z-in": if (map) map.zoomIn(); break;
         case "z-out": if (map) map.zoomOut(); break;
         case "b-lang": if (toggleMenu("langmenu")) $("l-" + lang)?.focus(); break;
-        case "b-collection": renderCollectionMenu(); toggleMenu("colmenu"); break;
+        case "b-export": renderExportMenu(); toggleMenu("expmenu"); break;
+        case "collection": if (CAN.change) await openCollection(); break;
+        case "b-gear": await openGear(); break;
+        case "open-gear-use": await openGear("use"); break;
         case "b-attention": renderAttention(); toggleMenu("attmenu"); break;
         case "b-theme": setTheme(theme() === "dark" ? "light" : "dark", true); renderAll(); break;
         case "b-help": if (FILES) openFit(); else await openGuide(); break;
         case "more": showMore = !showMore; renderLeft(); break;
         case "colour-menu": colourMenu = !colourMenu; renderLeft(); break;
+        case "tile-by": tileMenu = tileMenu === el.dataset.which ? null : el.dataset.which; renderHero(); break;
+        case "keep-colour": await keepColour(false); break;
+        case "auto-colour": await keepColour(true); break;
         case "columns-menu": columnsMenu = !columnsMenu; renderTable(); break;
-        case "open-area": closeMenus(); if (CAN.change) openArea(); break;
+        case "open-area": closeMenus(); closeSheet(); if (CAN.change) { if (mode !== "data") setMode("data"); openArea(); } break;
         case "use-area": if (!draft.parts.length) { $("areaerr").textContent = t("area_needs_part"); break; } await startAction("/area/set", { parts: draft.parts, buffer: draft.buffer }); break;
         case "cancel-area": closeArea(); break;
         case "open-accounts": closeMenus(); await openAccounts(); break;
@@ -2275,6 +2618,7 @@
         case "sheet-close": case "share-cancel": closeSheet(); break;
         case "rows-all": rowsQuery.feature = ""; rowsQuery.offset = 0; showPicked(null); await loadRows(); break;
         case "update-changed": closeMenus(); await startAction("/run", { action: "update" }); break;
+        case "fetch-new": await ticking; await startAction("/run", { action: "fetch_new", ids: waitingToFetch().map(row => row.id) }); break;
         case "check-all": closeMenus(); await startAction("/run", { action: "check" }); break;
         case "update-one": await startAction("/run", { action: "update", id: sel }); break;
         case "check-one": await startAction("/run", { action: "check", id: sheet?.id || sel }); break;
@@ -2284,11 +2628,13 @@
         case "publish-now": { const folder = $("publish-folder").value.trim(); if (!folder) { $("publish-err").textContent = t("publish_needs_folder"); break; }
           remember("nb-publish-folder", folder);
           try { await startAction("/publish", { folder }); closeSheet(); } catch (error) { if ($("publish-err")) $("publish-err").textContent = error.message; } break; }
-        case "hq-run": jobJustRan = false; await startAction("/analysis/run", { id: ana, profile }); break;
-        case "hq-save": { const name = $("hq-save-name").value.trim(); if (!name) { $("hq-save-name").focus(); break; }
+        case "an-run": jobJustRan = false; await startAction("/analysis/run", { id: ana, profile }); break;
+        case "an-settings": setView(view === "settings" ? "map" : "settings"); renderLeft(); break;
+        case "an-settings-close": setView("map"); renderLeft(); break;
+        case "an-save": { const name = $("an-save-name").value.trim(); if (!name) { $("an-save-name").focus(); break; }
           try { await analysisSend("/save", { title: name }); if (mapReady) { removeDataset(ana); drawDatasets(); } }
-          catch (error) { if ($("hq-save-err")) $("hq-save-err").textContent = error.message; } break; }
-        case "hq-reset": await analysisSend("/reset", {}); break;
+          catch (error) { if ($("an-save-err")) $("an-save-err").textContent = error.message; } break; }
+        case "an-reset": await analysisSend("/reset", {}); break;
         case "share-now": await shareNow(); break;
         case "b-stop": await send("/stop"); $("stripmsg").textContent = t("stopping"); break;
         case "b-close": $("strip").hidden = true; jobLines = []; break;
@@ -2299,12 +2645,16 @@
   // A control was changed: a setting of the analysis, the map's look, a column of the table.
   document.addEventListener("change", event => {
     const el = event.target, d = el.dataset || {};
-    if (el.id === "hq-profile") chooseProfile(el.value);
-    else if (d.hqSetting) changeSetting(el);
+    if (el.id === "an-profile") chooseProfile(el.value);
+    else if (d.anSetting) changeSetting(el);
+    else if (d.compare) { compare[d.compare] = el.value; renderHero(); }
+    else if (d.myStreet) { chooseStreet(d.myStreet); renderSheet(); }
+    else if (d.myTheme) { setTheme(d.myTheme, true); renderAll(); }
+    else if (d.myLanguage) setLanguage(d.myLanguage);
     else if (d.lookKind) saveLook({ kind: d.lookKind });
     else if (d.lookLabels !== undefined) saveLook({ labels: el.checked });
     else if (d.rowsView !== undefined) { rowsQuery.inView = el.checked; rowsQuery.offset = 0; loadRows(); }
-    else if (d.column !== undefined && hiddenColumns[sel]) { el.checked ? hiddenColumns[sel].delete(d.column) : hiddenColumns[sel].add(d.column); const top = $("columnlist")?.scrollTop || 0; renderTable(); if ($("columnlist")) $("columnlist").scrollTop = top; }
+    else if (d.column !== undefined && hiddenColumns[subject()]) { el.checked ? hiddenColumns[subject()].delete(d.column) : hiddenColumns[subject()].add(d.column); const top = $("columnlist")?.scrollTop || 0; renderTable(); if ($("columnlist")) $("columnlist").scrollTop = top; }
     else if (el.id === "collection-language") changeSetting2("language", { value: el.value });
   });
   document.addEventListener("submit", event => {
@@ -2340,12 +2690,14 @@
   document.addEventListener("keydown", event => {
     if (event.key === "Escape") {
       if (sheet) closeSheet();
-      else if (!$("langlist").hidden || !$("collist").hidden || !$("attlist").hidden || !$("found").hidden) closeMenus();
+      else if (!$("langlist").hidden || !$("explist").hidden || !$("attlist").hidden || !$("found").hidden) closeMenus();
+      else if (view === "settings") { setView("map"); renderLeft(); }
+      else if (tileMenu) { tileMenu = null; renderHero(); }
       else if (colourMenu) { colourMenu = false; renderLeft(); }
       else if (columnsMenu) { columnsMenu = false; if (view === "table") renderTable(); }
     }
     if ((event.key === "Enter" || event.key === " ") && event.target.matches?.(".drow, [data-tile]")) { event.preventDefault(); event.target.click(); }
-    if (event.key === "Enter" && event.target.id === "hq-save-name") document.querySelector("[data-do=hq-save]")?.click();
+    if (event.key === "Enter" && event.target.id === "an-save-name") document.querySelector("[data-do=an-save]")?.click();
     if (event.key === "Enter" && event.target.id === "q") { const first = $("found").querySelector("button"); if (first) first.click(); }
     if (event.key === "Enter" && event.target.id === "placeq" && Array.isArray(suggestions) && suggestions.length) {
       const s = suggestions[0]; draft.parts.push({ kind: s.kind, name: s.name, code: s.code }); suggestions = []; renderArea(); $("placeq").focus(); previewSoon();
