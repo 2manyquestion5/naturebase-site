@@ -108,6 +108,7 @@
     right: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>',
     update: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.3-4.3L4 8.5M4 4v4.5h4.5M4 13a8 8 0 0 0 14.3 4.3L20 15.5M20 20v-4.5h-4.5"/></svg>',
     close: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>',
+    back: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>',
   };
 
   // ------------------------------------------------------- light and dark
@@ -470,11 +471,22 @@
     $("z-in").title = t("zoom_in"); $("z-in").setAttribute("aria-label", t("zoom_in"));
     $("z-out").title = t("zoom_out"); $("z-out").setAttribute("aria-label", t("zoom_out"));
     $("update-button").textContent = t("update_available");
+    // The names beside the icons, seen only when they are folded into ☰ (0.17.0).
+    $("n-theme").textContent = switchTo; $("n-lang").textContent = t("language");
+    $("n-gear").textContent = t("gear"); $("n-help").textContent = t("help");
+    $("n-search").textContent = t("search_open");
+    $("b-more").title = t("more_menu"); $("b-more").setAttribute("aria-label", t("more_menu"));
+    $("b-searchgo").title = t("search_open"); $("b-searchgo").setAttribute("aria-label", t("search_open"));
+    $("b-searchx").title = t("search_close"); $("b-searchx").setAttribute("aria-label", t("search_close"));
+    $("handle").title = t("panel_handle"); $("handle").setAttribute("aria-label", t("panel_handle"));
     // The hero: Map shows the map itself; Table and Overview a card over it, the map blurred behind.
     const over = has && view !== "map";
     $("hero").hidden = !over; $("veil").hidden = !over;
     $("zoom").hidden = over; $("attribution").hidden = over;
     if (over) { $("mapnote").hidden = true; $("basenote").hidden = true; }
+    // The row along the top may have changed width (the language, the
+    // count of "need attention", the collection): measure it again.
+    measureBar();
   }
   // Export: the two ways a collection leaves the app (0.15.0; they were
   // part of the Collection menu): as a website, and as a GeoPackage file.
@@ -912,6 +924,8 @@
     const again = $("left").querySelector(".scroll"); if (again) again.scrollTop = top;
     // The map is fitted beside the card: a mark for tests that the card is drawn.
     document.body.dataset.left = panel || mode;
+    // A phone's panel: its small height follows the card's heading line.
+    if (isPhone()) applyPanel();
   }
 
   // ---------------------------------------------------------- the Table view
@@ -1230,7 +1244,7 @@
     const charts = v.charts.filter(kind => kind !== "histogram" || p.histogram), things0 = v.things || [];
     const tiles = charts.slice(0, things0.length ? 5 : 6).map(kind => { const content = chartOf(kind, row, p, v); if (kind === "donut" || kind === "boxes") content.by = tileBy(row, p, v, kind); return tile(content, `data-chart-tile="${kind}"`); }).join("");
     const things = things0.length ? tile({ title: t("things_to_know"), body: `<ul class="know" id="things">${things0.map(thing => `<li data-thing="${thing.key}">${esc(thingText(row, p, thing, v.column))}</li>`).join("")}</ul>` }, 'data-chart-tile="things"') : "";
-    hero.innerHTML = head + `<div class="herobody"><div class="figures" id="figures" style="grid-template-columns:repeat(${Math.max(1, v.figures.length)},1fr)">${v.figures.map(figure => figureOf(row, p, figure, v.column)).join("")}</div>
+    hero.innerHTML = head + `<div class="herobody"><div class="figures" id="figures" data-n="${v.figures.length}" style="grid-template-columns:repeat(${Math.max(1, v.figures.length)},1fr)">${v.figures.map(figure => figureOf(row, p, figure, v.column)).join("")}</div>
       <div class="tiles" id="tiles">${tiles}${things}</div></div>`;
     document.body.dataset.overview = row.id;
     document.body.dataset.overviewBy = v.column || "";
@@ -1244,11 +1258,13 @@
   }
   // The views: Map, Table, Overview in both tabs; Settings only for an analysis.
   function setView(name) {
+    const was = view;
     view = name === "settings" && mode !== "analysis" ? "map" : name;
     if (view !== "settings") delete document.body.dataset.anSettings;
     columnsMenu = false;
     renderBar(); renderHero();
     if (view === "map" && map) setTimeout(() => map.resize(), 0);
+    viewHistory(was);
   }
   function setMode(name) {
     if (name === "analysis" && !rows.some(row => row.analysis)) name = "data";
@@ -1268,6 +1284,7 @@
     const row = id ? rowOf(id) : null;
     sel = row ? row.id : null;
     if (row) {
+      raisePanel();
       if (!isProtection(row)) shown.add(row.id);
       if (!harvested(row) && !needsAttention(row)) showMore = true;
       loadProfile(row.id);
@@ -1341,10 +1358,12 @@
   // Room kept free around what the map is fitted to: 30 px, plus what the
   // cards cover. The left card floats over the map's left side and the
   // row of cards over its top, so the study area is fitted (and centred)
-  // in the part of the map that can be seen beside and below them.
+  // in the part of the map that can be seen beside and below them. On a
+  // phone the card is a panel at the bottom: then the room under the map
+  // is the panel's height as it is now (0.17.0).
   function mapPadding(free = 30) {
     const room = { top: free, bottom: free, left: free, right: free };
-    const left = $("left").getBoundingClientRect(), top = $("top").getBoundingClientRect();
+    const left = $("panel").getBoundingClientRect(), top = $("top").getBoundingClientRect();
     const wide = window.innerWidth, high = window.innerHeight;
     if (left.width && left.height && left.width < wide * 0.7) room.left += left.right;
     else if (left.height && left.top > high * 0.3) room.bottom += high - left.top;
@@ -2474,23 +2493,251 @@
     await Promise.all([sel, mode === "analysis" ? ana : null].filter(Boolean).map(loadDetail));
   }
 
+  // ------------------------------------------- every screen size (0.17.0)
+  // One page for every screen. Three things keep it in order:
+  //
+  //   the row along the top never wraps   When it does not fit on one
+  //       line, its cards fold into ☰, one step at a time and always in
+  //       the same order: 1 the four icons, 2 Export, 3 "N need
+  //       attention", 4 search becomes a magnifier. The row is measured,
+  //       not guessed from the window's width, so it works the same in
+  //       every language, in the app and on the website.
+  //   the cards sit under the row's real height   --top (where the left
+  //       card and the hero begin) is the row's bottom as measured.
+  //   a phone is the same page   860 px wide or less, or 500 px high or
+  //       less: the row holds the name, Data | Analysis and ☰; the left
+  //       card becomes a panel at the bottom (#panel) with three heights,
+  //       and the view switch moves into its head. Table, Overview and an
+  //       analysis's Settings then fill the screen under the row, with
+  //       Back. The same buttons move; nothing is drawn twice.
+  //
+  // The cards that fold are moved into ☰ themselves, so they look and
+  // work as they do in the row. viewer.css has the looks.
+  const PHONE = window.matchMedia("(max-width: 860px), (max-height: 500px)");
+  const isPhone = () => PHONE.matches;
+  const FOLDS = 4;                              // the most steps the row folds
+  let fold = 0, placed = "", searchOpen = false, measuring = false;
+  // Where each card goes: in the row, or in ☰ (in ☰'s order).
+  function placeItems() {
+    const phone = isPhone(), key = phone ? "phone" : "fold" + fold;
+    if (placed === key) return;
+    placed = key;
+    const top = $("top"), list = $("morelist"), brand = top.querySelector(".brandcard");
+    const folded = { collection: phone, attmenu: phone || fold >= 3, expmenu: phone || fold >= 2, icons: phone || fold >= 1 };
+    // The row, in its own order: brand (with the collection), views, the
+    // space between, search, attention, Export, the icons, ☰.
+    if (!folded.collection && $("collection").parentElement !== brand) brand.insertBefore($("collection"), $("tabs"));
+    if (phone) { if ($("views").parentElement !== $("grab")) $("grab").append($("views")); }
+    else if ($("views").parentElement !== top) brand.after($("views"));
+    let after = $("searchmenu");
+    for (const id of ["attmenu", "expmenu", "icons"]) if (!folded[id]) { if (after.nextElementSibling !== $(id)) after.after($(id)); after = $(id); }
+    // ☰: the collection and search (a phone), attention, Export, the icons.
+    for (const id of ["collection", "b-search", "attmenu", "expmenu", "icons"]) if (id === "b-search" || folded[id]) list.append($(id));
+    $("b-search").hidden = !phone;
+    $("moremenu").hidden = !(phone || fold >= 1);
+    document.body.dataset.layout = phone ? "phone" : "wide";
+    document.body.dataset.fold = phone ? "phone" : String(fold);
+    moreDot();
+  }
+  // The dot on ☰: something needs attention, and that is folded in.
+  function moreDot() {
+    $("more-dot").hidden = !($("attmenu").parentElement === $("morelist") && !$("b-attention").hidden);
+  }
+  // Does the row fit on one line? The space between its two halves is
+  // what is left; when unfolding a step it must leave some room to spare,
+  // so the row does not fold and unfold over and over at one width.
+  function barFits(spare) {
+    const top = $("top"), edge = top.getBoundingClientRect().right;
+    const shown = [...top.children].filter(el => el.getBoundingClientRect().width > 0);
+    const last = shown[shown.length - 1], gap = top.querySelector(".grow").getBoundingClientRect().width;
+    return !last || (last.getBoundingClientRect().right <= edge + 0.5 && gap >= spare);
+  }
+  function measureBar() {
+    if (measuring) return;
+    measuring = true;
+    try {
+      if (isPhone()) placeItems();
+      else if (!searchOpen) {
+        // Unfold as far as fits, one step at a time.
+        const was = fold;
+        let level = 0;
+        for (; level < FOLDS; level++) { fold = level; placeItems(); if (barFits(level < was ? 24 : 0)) break; }
+        fold = level; placeItems();
+      }
+      // The cards start under the row as it really is.
+      const bottom = $("top").getBoundingClientRect().bottom;
+      document.documentElement.style.setProperty("--top", Math.round(bottom + (isPhone() ? 8 : 16)) + "px");
+      if (isPhone()) applyPanel(); else document.documentElement.style.removeProperty("--panel");
+      moreDot();
+      stackNotes();
+    } finally { measuring = false; }
+  }
+
+  // Search, when it is only a magnifier (a medium screen) or in ☰ (a
+  // phone): opened, it lies over the row. On a medium screen it grows to
+  // the left over Map | Table | Overview (the name and Data | Analysis stay
+  // in sight); on a phone it covers the whole row. ✕, Escape, a click
+  // elsewhere or picking a result closes it, and the row comes back.
+  function openSearch() {
+    const box = $("searchmenu");
+    if (!isPhone()) {
+      const top = $("top").getBoundingClientRect(), from = $("views").getBoundingClientRect(), more = $("moremenu").getBoundingClientRect();
+      box.style.left = Math.round(from.left - top.left) + "px";
+      box.style.right = Math.round(top.right - more.left + 14) + "px";
+    }
+    searchOpen = true; box.classList.add("open");
+    $("q").focus();
+  }
+  function closeSearch() {
+    if (!searchOpen) return;
+    const box = $("searchmenu");
+    searchOpen = false; box.classList.remove("open"); box.style.left = ""; box.style.right = "";
+    $("found").hidden = true; $("q").value = ""; places = [];
+    measureBar();
+  }
+
+  // The panel (a phone): three heights. Small shows the handle, the view
+  // switch and the heading line; half is half the screen (and leaves at
+  // least 120 px of map, for a phone on its side); full reaches up to just
+  // below the row. The height is kept in this browser.
+  const PANEL_AT = ["small", "half", "full"];
+  let panelAt = PANEL_AT.includes(remembered("nb-panel", "small")) ? remembered("nb-panel", "small") : "small";
+  let dragged = null, justDragged = false;
+  function panelHeights() {
+    const high = window.innerHeight;
+    const top = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--top")) || 80;
+    const foot = parseFloat(getComputedStyle($("panel")).paddingBottom) || 0;
+    const head = $("left").querySelector(".cardhead")?.offsetHeight || 52;
+    const small = Math.round($("grab").offsetHeight + head + foot);
+    const full = Math.max(small, Math.round(high - top));
+    const half = Math.max(small, Math.min(Math.round(high / 2), Math.round(high - top - 120)));
+    return { small, half, full };
+  }
+  function applyPanel(height) {
+    if (!isPhone()) return;
+    const px = height ?? panelHeights()[panelAt];
+    document.documentElement.style.setProperty("--panel", px + "px");
+    document.body.dataset.panel = panelAt;
+    stackNotes();
+  }
+  function setPanel(at) {
+    panelAt = at; remember("nb-panel", at);
+    applyPanel();
+  }
+  // Opening a dataset or an analysis raises a small panel to half; never higher by itself.
+  function raisePanel() { if (isPhone() && panelAt === "small") setPanel("half"); }
+  // The handle: a tap steps small → half → full → small; a drag follows the
+  // finger and settles at the nearest of the three heights.
+  $("handle").addEventListener("pointerdown", event => {
+    if (!isPhone()) return;
+    dragged = { y: event.clientY, from: $("panel").getBoundingClientRect().height, moved: false };
+    $("handle").setPointerCapture(event.pointerId);
+  });
+  $("handle").addEventListener("pointermove", event => {
+    if (!dragged) return;
+    const by = dragged.y - event.clientY;
+    if (Math.abs(by) > 6) dragged.moved = true;
+    if (!dragged.moved) return;
+    const heights = panelHeights();
+    $("panel").classList.add("dragging");
+    applyPanel(Math.round(Math.max(heights.small, Math.min(heights.full, dragged.from + by))));
+  });
+  function dropPanel() {
+    if (!dragged) return;
+    const moved = dragged.moved; dragged = null;
+    $("panel").classList.remove("dragging");
+    if (!moved) return;
+    justDragged = true;
+    const now = $("panel").getBoundingClientRect().height, heights = panelHeights();
+    setPanel(PANEL_AT.reduce((best, at) => (Math.abs(heights[at] - now) < Math.abs(heights[best] - now) ? at : best), "small"));
+  }
+  $("handle").addEventListener("pointerup", dropPanel);
+  $("handle").addEventListener("pointercancel", dropPanel);
+  function stepPanel() {
+    if (justDragged) { justDragged = false; return; }
+    setPanel(PANEL_AT[(PANEL_AT.indexOf(panelAt) + 1) % PANEL_AT.length]);
+  }
+
+  // What lies on the map at the bottom: on a phone just above the panel,
+  // stacked so nothing lies over anything else. The credits sit on the
+  // panel's edge on the right; the running action and the map's notes go
+  // one line higher, from the left. A full panel hides the map: then its
+  // credits and notes are hidden too (viewer.css), and a running action
+  // sits at the bottom of the screen.
+  function stackNotes() {
+    const notes = [$("mapnote"), $("basenote"), $("strip")];
+    if (!isPhone()) { for (const note of notes) note.style.bottom = ""; return; }
+    const full = panelAt === "full" && !$("panel").classList.contains("dragging");
+    let bottom = full ? 10 : (parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--panel")) || 0) + 26;
+    for (const note of notes) {
+      if (note.hidden) { note.style.bottom = ""; continue; }
+      note.style.bottom = bottom + "px";
+      bottom += note.getBoundingClientRect().height + 8;
+    }
+  }
+
+  // Back: Table, Overview and an analysis's Settings are a step in the
+  // browser's history, so the phone's own back (a swipe, the browser's
+  // button) does what ← Back does: return to the map as it was, with the
+  // same dataset open, the same map position and the same panel height.
+  let leaving = false, popping = false;
+  function viewHistory(was) {
+    if (popping || was === view) return;
+    if (was === "map" && view !== "map") history.pushState({ nbOver: true }, "");
+    else if (was !== "map" && view === "map" && history.state?.nbOver) { leaving = true; history.back(); }
+  }
+  window.addEventListener("popstate", () => {
+    if (leaving) { leaving = false; return; }
+    if (view === "map") return;
+    popping = true;
+    try { setView("map"); renderLeft(); } finally { popping = false; }
+  });
+  // ← Back in the head of Table, Overview and Settings (seen on a phone).
+  function addBack() {
+    const head = $("hero").querySelector(".herohead");
+    if (!head || head.querySelector("[data-do=back]")) return;
+    head.insertAdjacentHTML("afterbegin", `<button type="button" class="back" data-do="back">${ICON.back}${esc(t("back"))}</button>`);
+  }
+  new MutationObserver(addBack).observe($("hero"), { childList: true });
+  // A card in the middle of the screen fills a phone's screen: each gets a close button.
+  new MutationObserver(() => {
+    const body = $("sheetbody");
+    if (!sheet || body.querySelector("[data-do=sheet-close]") || (sheet.name === "collection" && !state?.collection)) return;
+    body.insertAdjacentHTML("afterbegin", closeButton().replace('class="icon x"', 'class="icon x added"'));
+  }).observe($("sheetbody"), { childList: true });
+
+  // Measure again whenever something may have moved.
+  new ResizeObserver(() => measureBar()).observe($("top"));
+  for (const note of ["mapnote", "basenote", "strip"]) new ResizeObserver(() => stackNotes()).observe($(note));
+  window.addEventListener("resize", () => measureBar());
+  PHONE.addEventListener("change", () => { closeSearch(); closeMenus(); measureBar(); if (isPhone()) applyPanel(); if (map) map.resize(); });
+  if (document.fonts?.ready) document.fonts.ready.then(() => { placed = ""; measureBar(); });
+
   // -------------------------------------------------------------- events
-  const MENUS = [["langmenu", "langlist", "b-lang"], ["expmenu", "explist", "b-export"], ["attmenu", "attlist", "b-attention"]];
+  const MENUS = [["langmenu", "langlist", "b-lang"], ["expmenu", "explist", "b-export"], ["attmenu", "attlist", "b-attention"], ["moremenu", "morelist", "b-more"]];
+  // The menus a click lies in: a list in ☰ lies in two (since 0.17.0).
+  function menusAround(el) {
+    const around = new Set();
+    for (let menu = el?.closest?.(".menu"); menu; menu = menu.parentElement?.closest(".menu")) around.add(menu.id);
+    return around;
+  }
   function closeMenus(except) {
-    for (const [menu, list, button] of MENUS) if (menu !== except) { $(list).hidden = true; $(button).setAttribute("aria-expanded", "false"); }
-    if (except !== "searchmenu") $("found").hidden = true;
+    const keep = except instanceof Set ? except : new Set(except ? [except] : []);
+    for (const [menu, list, button] of MENUS) if (!keep.has(menu)) { $(list).hidden = true; $(button).setAttribute("aria-expanded", "false"); }
+    if (!keep.has("searchmenu")) $("found").hidden = true;
   }
   function toggleMenu(menu) {
     const [, list, button] = MENUS.find(one => one[0] === menu);
     const open = $(list).hidden;
-    closeMenus(menu);
+    closeMenus(menusAround($(menu)));
     $(list).hidden = !open; $(button).setAttribute("aria-expanded", String(open));
     return open;
   }
   document.addEventListener("click", async event => {
     // A click anywhere outside an open list closes it.
-    const inMenu = event.target.closest(".menu");
-    closeMenus(inMenu ? inMenu.id : null);
+    closeMenus(menusAround(event.target));
+    // An opened search closes with a click elsewhere.
+    if (searchOpen && !event.target.closest("#searchmenu, #b-search")) closeSearch();
     if (colourMenu && !event.target.closest(".colourby")) { colourMenu = false; renderLeft(); }
     if (tileMenu && !event.target.closest(".tileby")) { tileMenu = null; renderHero(); }
     if (columnsMenu && !event.target.closest("#columnlist, [data-do=columns-menu]")) { columnsMenu = false; if (view === "table") renderTable(); }
@@ -2498,6 +2745,8 @@
     const el = event.target.closest("button, .drow, [data-tile], tr[data-pick], input[type=checkbox], input[type=radio], a");
     if (!el || el.tagName === "A" || el.disabled) return;
     const d = el.dataset;
+    // A choice in ☰ closes it, unless it opens a list of its own there.
+    if (el.closest("#morelist") && !["b-lang", "b-export", "b-attention"].includes(el.id) && !el.closest("#langlist, #explist, #attlist")) closeMenus();
     try {
       if (d.tick) {
         event.stopPropagation();
@@ -2546,10 +2795,10 @@
         remember("nb-colour-by", colourChoice);
         rowsPage = null; renderLeft(); renderHero(); drawDatasets(); document.body.dataset.colourBy = colourColumn(sel) || ""; return;
       }
-      if (d.found) { closeMenus(); if (sheet) closeSheet(); $("q").value = ""; setView(view === "table" ? "table" : "map"); await openDataset(d.found); const card = $("left").querySelector("[data-opened]"); if (card) card.scrollIntoView({ block: "nearest" }); return; }
-      if (d.place !== undefined) { const place = places[Number(d.place)]; closeMenus(); if (place && map) { setView("map"); opening = false; map.flyTo({ center: place.at, zoom: { gemeente: 11, woonplaats: 12.5, wijk: 13.5, buurt: 14.5, weg: 15.5 }[place.kind] || 13 }); } return; }
+      if (d.found) { closeMenus(); closeSearch(); if (sheet) closeSheet(); $("q").value = ""; setView(view === "table" ? "table" : "map"); await openDataset(d.found); const card = $("left").querySelector("[data-opened]"); if (card) card.scrollIntoView({ block: "nearest" }); return; }
+      if (d.place !== undefined) { const place = places[Number(d.place)]; closeMenus(); closeSearch(); if (place && map) { setView("map"); opening = false; map.flyTo({ center: place.at, zoom: { gemeente: 11, woonplaats: 12.5, wijk: 13.5, buurt: 14.5, weg: 15.5 }[place.kind] || 13 }); } return; }
       if (d.tile) { await openDataset(d.tile); setView("overview"); return; }
-      if (d.analysis) { ana = d.analysis; rowsPage = null; setMode("analysis"); return; }
+      if (d.analysis) { ana = d.analysis; rowsPage = null; raisePanel(); setMode("analysis"); return; }
       if (d.madeFrom) { await openDataset(d.madeFrom); setView("map"); return; }
       // Overview's compare: show one of the two profiles on the map (it becomes the chosen one everywhere).
       if (d.showProfile) { setView("map"); await chooseProfile(d.showProfile); return; }
@@ -2592,6 +2841,11 @@
         case "b-gear": await openGear(); break;
         case "open-gear-use": await openGear("use"); break;
         case "b-attention": renderAttention(); toggleMenu("attmenu"); break;
+        case "b-more": toggleMenu("moremenu"); break;
+        case "b-search": case "b-searchgo": openSearch(); break;
+        case "b-searchx": closeSearch(); break;
+        case "handle": stepPanel(); break;
+        case "back": setView("map"); renderLeft(); break;
         case "b-theme": setTheme(theme() === "dark" ? "light" : "dark", true); renderAll(); break;
         case "b-help": if (FILES) openFit(); else await openGuide(); break;
         case "more": showMore = !showMore; renderLeft(); break;
@@ -2690,7 +2944,8 @@
   document.addEventListener("keydown", event => {
     if (event.key === "Escape") {
       if (sheet) closeSheet();
-      else if (!$("langlist").hidden || !$("explist").hidden || !$("attlist").hidden || !$("found").hidden) closeMenus();
+      else if (!$("langlist").hidden || !$("explist").hidden || !$("attlist").hidden || !$("morelist").hidden || !$("found").hidden) closeMenus();
+      else if (searchOpen) closeSearch();
       else if (view === "settings") { setView("map"); renderLeft(); }
       else if (tileMenu) { tileMenu = null; renderHero(); }
       else if (colourMenu) { colourMenu = false; renderLeft(); }

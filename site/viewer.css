@@ -11,7 +11,13 @@
            coloured button is ink with paper-coloured text.
    LAYOUT  the map edge to edge; cards 16 px from the edges: a row along
            the top, the left card (380 px) under it, and for a Table or
-           an Overview one large card beside it, the map blurred behind
+           an Overview one large card beside it, the map blurred behind.
+           The row never wraps: what does not fit folds into ☰, and the
+           cards start under the row's measured height (--top, set by
+           viewer.js). Charts follow their own width (container queries),
+           not the window's. A phone (860 px wide or less, or 500 px high
+           or less) is the same page: the left card becomes a panel at
+           the bottom, Table and Overview fill the screen (0.17.0).
 
    Every colour is a named value in themes.css. This file holds layout
    only: no colour codes. Plain CSS, no build step. */
@@ -78,8 +84,9 @@ h1, h2, h3, h4 { margin: 0; }
 .card { background: var(--paper); border-radius: 14px; box-shadow: var(--shadow); }
 
 /* ---- the row of cards along the top */
-.top { position: fixed; z-index: 10; top: var(--edge); left: var(--edge); right: var(--edge); display: flex; align-items: flex-start; gap: 10px 14px; flex-wrap: wrap; pointer-events: none; }
-.top > * { pointer-events: auto; }
+.top { position: fixed; z-index: 10; top: var(--edge); left: var(--edge); right: var(--edge); display: flex; align-items: flex-start; gap: 10px 14px; flex-wrap: nowrap; pointer-events: none; }
+.top > * { pointer-events: auto; flex: none; }
+.top > .grow { flex: 1 1 0; }
 .top .card { min-height: 48px; display: flex; align-items: center; }
 .brandcard { padding: 0 8px 0 18px; gap: 14px; }
 .brand { font: 600 20px/1 var(--serif); letter-spacing: -.01em; }
@@ -115,8 +122,8 @@ button.icon:hover { background: var(--wash); }
 
 /* ---- a list that opens under a button */
 .menu { position: relative; }
-.menulist { position: absolute; top: calc(100% + 8px); right: 0; z-index: 30; min-width: 230px; padding: 6px; background: var(--paper); border-radius: 12px; box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 1px; }
-.menulist.wide { width: 340px; max-height: 60vh; overflow: auto; }
+.menulist { position: absolute; top: calc(100% + 8px); right: 0; z-index: 30; min-width: min(230px, calc(100vw - 32px)); max-width: calc(100vw - 32px); padding: 6px; background: var(--paper); border-radius: 12px; box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 1px; }
+.menulist.wide { width: min(340px, calc(100vw - 32px)); max-height: 60vh; overflow: auto; }
 .searchcard .menulist { left: 0; right: auto; }
 .menulist button, .menulist a.item { width: 100%; justify-content: flex-start; background: none; min-height: 34px; text-align: left; font-weight: 450; white-space: normal; padding: 6px 10px; border-radius: 8px; text-decoration: none; display: flex; align-items: center; gap: 8px; }
 .menulist button:hover, .menulist a.item:hover { background: var(--wash); }
@@ -132,6 +139,8 @@ button.icon:hover { background: var(--wash); }
 
 /* ---- the left card */
 .left { position: fixed; z-index: 5; left: var(--edge); top: var(--top); bottom: var(--edge); width: var(--left); display: flex; flex-direction: column; overflow: hidden; }
+.leftbody { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; background: inherit; }
+.grab { display: none; }
 .left .scroll { flex: 1; overflow: auto; overscroll-behavior: contain; padding-bottom: 14px; scrollbar-width: thin; }
 .left .cardhead { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; padding: 22px 22px 14px; }
 .left h1 { font: 500 24px/1.2 var(--serif); letter-spacing: -.01em; }
@@ -296,6 +305,7 @@ table.rows td.id { font: 11.5px/1 ui-monospace, "SF Mono", Menlo, Consolas, mono
 .clegend { flex: 1; display: grid; grid-template-columns: auto 1fr auto; gap: 3px 8px; align-items: baseline; font-size: 12.5px; line-height: 1.3; }
 .clegend .sw { width: 9px; height: 9px; border-radius: 2px; align-self: center; }
 .clegend .pc { color: var(--soft); }
+.clegend > span { overflow: hidden; text-overflow: ellipsis; }
 .clegend.two { grid-template-columns: auto 1fr auto auto 1fr auto; column-gap: 8px; }
 .empty { color: var(--soft); padding: 30px 0; text-align: center; }
 
@@ -392,20 +402,8 @@ details.fold { border-top: 1px solid var(--hairline); padding: 8px 0; }
 details.fold summary { cursor: pointer; }
 details.fold .about, details.fold .state { display: block; color: var(--soft); font-size: 12px; }
 
-/* ---- no collection yet, and narrow screens */
+/* ---- no collection yet */
 body.nocollection .left, body.nocollection #views, body.nocollection .searchcard, body.nocollection #tabs { display: none; }
-@media (max-width: 1180px) {
-  .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .figures { grid-template-columns: repeat(3, 1fr); row-gap: 14px; }
-  .searchcard { width: 170px; }
-}
-@media (max-width: 860px) {
-  :root { --left: calc(100vw - 32px); --top: 144px; }
-  .left { top: auto; height: 46vh; }
-  .hero { left: var(--edge); top: var(--top); bottom: calc(46vh + 32px); }
-  .tiles { grid-template-columns: 1fr; }
-  .zoom, .attribution { display: none; }
-}
 @media print { .top, .zoom, #strip { display: none; } }
 
 /* ---- 0.15.0: the analyses as a list, Settings of an analysis, Overview of an analysis */
@@ -445,3 +443,135 @@ button.gearline svg { grid-column: 2; grid-row: 1 / span 2; align-self: center; 
 table.an-table td:first-child { white-space: nowrap; }
 /* room at the bottom of an analysis's Settings, so its last controls scroll clear of the strip */
 .hero .herobody.an-settings { padding-bottom: 96px; }
+
+/* ---- 0.17.0: every screen size ------------------------------------------
+   Wide: the row fits on one line, and everything is as it was in 0.16.1.
+   Medium: the row folds into ☰ (viewer.js, "every screen size"). Phone:
+   860 px wide or less, or 500 px high or less (the same test as viewer.js). */
+
+/* ☰ and what folds into it: each card becomes a line with its name */
+#moremenu .pill { padding: 0 14px; position: relative; }
+#moremenu .pill svg { width: 18px; height: 18px; }
+#more-dot { position: absolute; top: 11px; right: 9px; }
+.morelist { width: min(280px, calc(100vw - 32px)); max-height: calc(100vh - var(--top) - 16px); overflow: auto; }
+.morelist > .menu { position: static; }
+.morelist .menulist { position: static; box-shadow: none; background: var(--wash); margin: 2px 0 4px 26px; min-width: 0; width: auto; max-height: none; }
+.morelist .pill, .morelist .icons button, .morelist #collection, .morelist #b-search { width: 100%; min-height: 36px; padding: 6px 10px; border-radius: 8px; background: none; box-shadow: none; justify-content: flex-start; gap: 10px; font-weight: 450; color: var(--ink); }
+.morelist .pill:hover, .morelist .icons button:hover, .morelist #collection:hover:not(:disabled), .morelist #b-search:hover { background: var(--wash); }
+.morelist .icons { display: flex; flex-direction: column; align-items: stretch; padding: 0; gap: 1px; background: none; box-shadow: none; min-height: 0; }
+.morelist .icons > .menu { width: 100%; }
+.morelist #collection { max-width: none; display: flex; text-decoration: none; }
+.morelist #collection:disabled { color: var(--soft); }
+.morelist #expmenu .pill svg { margin-left: auto; }
+.morelist .sep-top { border-top: 1px solid var(--hairline); }
+.icons .name { display: none; }
+.morelist .icons .name { display: inline; }
+
+/* search, when it is only a magnifier or opened over the row */
+.searchgo, .searchx { display: none; }
+#searchmenu.open { position: absolute; top: 0; z-index: 2; width: auto; box-shadow: var(--shadow); }
+#searchmenu.open .searchx { display: inline-flex; margin-right: -8px; }
+#searchmenu.open input::-webkit-search-cancel-button { display: none; }
+body[data-fold="4"] #searchmenu:not(.open) { width: auto; padding: 0 7px; }
+body[data-fold="4"] #searchmenu:not(.open) > svg, body[data-fold="4"] #searchmenu:not(.open) > input { display: none; }
+body[data-fold="4"] #searchmenu:not(.open) .searchgo { display: inline-flex; }
+/* when the row is at its narrowest, the collection's name gives way first */
+body[data-fold="4"] .top > .brandcard { flex: 0 1 auto; }
+.brandcard > .brand, .brandcard > .rule, .brandcard > #tabs { flex: none; }
+
+/* the Overview follows the width of the card it is in, not the window */
+.hero { container: hero / inline-size; }
+.tile { container: tile / inline-size; }
+@container hero (max-width: 1099px) { .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@container hero (max-width: 619px) {
+  .tiles, .tiles.an-ov { grid-template-columns: minmax(0, 1fr); }
+}
+@container tile (max-width: 379px) {
+  .chart[data-chart=donut] { flex-direction: column; align-items: stretch; gap: 12px; }
+  .chart[data-chart=donut] > svg { align-self: center; }
+  .clegend.two { grid-template-columns: auto 1fr auto; }
+}
+@container hero (max-width: 843px) {
+  .figures:is([data-n="5"],[data-n="6"],[data-n="7"],[data-n="8"]) { grid-template-columns: repeat(4, 1fr) !important; row-gap: 14px; }
+  .figures:is([data-n="5"],[data-n="6"],[data-n="7"],[data-n="8"]) > div:nth-child(4n+1) { border-left: 0; }
+}
+@container hero (max-width: 683px) {
+  .figures:is([data-n="4"],[data-n="5"],[data-n="6"],[data-n="7"],[data-n="8"]) { grid-template-columns: repeat(3, 1fr) !important; row-gap: 14px; }
+  .figures:is([data-n="4"],[data-n="5"],[data-n="6"],[data-n="7"],[data-n="8"]) > div:nth-child(3n+1) { border-left: 0; }
+}
+@container hero (max-width: 523px) {
+  .figures:is([data-n="3"],[data-n="4"],[data-n="5"],[data-n="6"],[data-n="7"],[data-n="8"]) { grid-template-columns: repeat(2, 1fr) !important; row-gap: 14px; }
+  .figures:is([data-n="3"],[data-n="4"],[data-n="5"],[data-n="6"],[data-n="7"],[data-n="8"]) > div:nth-child(2n+1) { border-left: 0; }
+}
+
+/* ---- a phone */
+@media (max-width: 860px), (max-height: 500px) {
+  :root { --edge: 10px; }
+  html, body { height: 100dvh; }
+  .top { top: calc(var(--edge) + env(safe-area-inset-top)); left: calc(var(--edge) + env(safe-area-inset-left)); right: calc(var(--edge) + env(safe-area-inset-right)); }
+  .brandcard { padding: 0 5px 0 14px; gap: 10px; }
+  .brand { font-size: 18px; }
+  .brandcard > .rule { display: none; }
+  .brandcard .seg button { padding: 0 11px; }
+  #searchmenu:not(.open) { display: none; }
+  #searchmenu.open { left: 0; right: 0; }
+  .searchcard .menulist { left: 0; right: 0; width: auto; }
+
+  /* the panel: the left card at the bottom, at one of three heights */
+  .left { left: 0; right: 0; top: auto; bottom: 0; width: auto; height: var(--panel, 140px); border-radius: 16px 16px 0 0; z-index: 6;
+          padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); transition: height .18s ease; }
+  .left.dragging { transition: none; }
+  .grab { display: flex; flex-direction: column; flex: none; }
+  .handle { width: 100%; justify-content: center; background: none; border-radius: 16px 16px 0 0; touch-action: none; cursor: grab; }
+  .handle:hover { background: none; }
+  .handle i { display: block; width: 40px; height: 5px; border-radius: 3px; background: var(--hairline); box-shadow: inset 0 0 0 1px var(--wash-strong); }
+  .grab .views { margin: 0 14px 2px; padding: 3px; background: var(--wash); box-shadow: none; min-height: 0; display: flex; }
+  .grab .views button { flex: 1; padding: 0 8px; }
+  .left .cardhead { padding: 10px 22px 8px; }
+  body[data-panel=small] #left .foot, body[data-panel=small] #left .anfoot { display: none; }
+  body:not([data-view=map]) .left { visibility: hidden; }
+
+  /* Table, Overview, an analysis's Settings: the whole screen under the row, with Back */
+  .hero { left: 0; right: 0; top: var(--top); bottom: 0; border-radius: 16px 16px 0 0; z-index: 8; padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+  .hero .herohead { padding: 12px 16px 10px; gap: 6px 10px; }
+  .hero .herohead .back { display: inline-flex; flex: none; margin: 0 4px 0 -6px; background: none; padding: 0 8px; }
+  .hero h1 { font-size: 21px; }
+  .hero .herobody { padding: 4px 16px 18px; }
+  .hero .tools { margin-left: 0; width: 100%; flex-wrap: wrap; }
+  .hero .tools input[type=search] { width: auto; flex: 1; }
+  .tablefoot { padding: 10px 16px; flex-wrap: wrap; }
+  .tiles, .tiles.an-ov { grid-template-columns: minmax(0, 1fr); }
+  .figures { margin: 0 -16px 18px; }
+  .figures:not([data-n="1"]) { grid-template-columns: repeat(2, 1fr) !important; row-gap: 14px; }
+  .figures:not([data-n="1"]) > div:nth-child(2n+1) { border-left: 0; }
+  .figures > div { padding: 2px 16px 4px; }
+  /* the table scrolls sideways inside its card; its first column stays */
+  table.rows th:first-child, table.rows td.first { position: sticky; left: 0; background: var(--paper); }
+  table.rows th:first-child { z-index: 2; }
+  table.rows td.first { z-index: 1; box-shadow: inset -1px 0 0 var(--hairline); }
+  table.rows td { height: 40px; }
+
+  /* on the map, just above the panel: the credits on the right; the running
+     action and the map's notes one line higher (viewer.js stacks them) */
+  .zoom { display: none; }
+  .attribution { right: calc(var(--edge) + env(safe-area-inset-right)); bottom: calc(var(--panel, 140px) + 6px); }
+  body[data-panel=full] .attribution, body[data-panel=full] .mapnote, body[data-panel=full] .basenote { visibility: hidden; }
+  .mapnote, .basenote, #strip { left: calc(var(--edge) + env(safe-area-inset-left)); right: calc(var(--edge) + env(safe-area-inset-right)); max-width: none; width: auto; transform: none; bottom: calc(var(--panel, 140px) + 26px); }
+
+  /* a card in the middle of the screen fills it, with its close button */
+  .sheet { padding: 0; align-items: stretch; }
+  #sheetbody, #sheetbody.wide { width: 100%; max-height: none; border-radius: 0;
+    padding: calc(18px + env(safe-area-inset-top)) calc(18px + env(safe-area-inset-right)) calc(24px + env(safe-area-inset-bottom)) calc(18px + env(safe-area-inset-left)); }
+  #sheetbody .x { top: calc(10px + env(safe-area-inset-top)); right: calc(10px + env(safe-area-inset-right)); }
+  .guide { grid-template-columns: 1fr; }
+
+  /* everything you tap is at least 40 px high */
+  :is(button, a.button, select, .drow, .radio, .ticks label, .menulist .pick, input[type=search], input[type=text], input[type=number], input[type=password]) { min-height: 40px !important; }
+  button.icon, button.eye { min-width: 40px; }
+  .maplibregl-popup-close-button { min-width: 40px; }
+}
+/* the close button added for a phone, and Back, are not shown on wider screens */
+@media (min-width: 861px) and (min-height: 501px) {
+  #sheetbody .x.added { display: none; }
+  .hero .herohead .back { display: none; }
+}
