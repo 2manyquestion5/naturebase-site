@@ -224,11 +224,19 @@
   const colourChoice = remembered("nb-colour-by", {});
   // An analysis is worked out per profile (a named set of settings). The
   // page shows one profile at a time; which one is remembered in this browser.
+  // Since 0.19.0 there are two analyses, each with its own profiles, so the
+  // choice is remembered per analysis; profile is the shown analysis's one.
   let profile = "general";
-  try { profile = localStorage.getItem("nb-profile") || "general"; } catch (e) { /* no storage here */ }
+  const anProfiles = {};
+  try { Object.assign(anProfiles, JSON.parse(localStorage.getItem("nb-profiles") || "{}")); } catch (e) { /* no storage here */ }
+  try { const before = localStorage.getItem("nb-profile"); if (before && !anProfiles.habitat_quality) anProfiles.habitat_quality = before; } catch (e) { /* no storage here */ }
+  profile = anProfiles.habitat_quality || "general";
+  // The profile of any analysis: the shown one's, or the one last chosen for it, or its own default.
+  const profileFor = id => (id === ana ? profile : (anProfiles[id] || rowOf(id)?.default_profile || "general"));
+  function syncProfile() { if (ana) profile = anProfiles[ana] || rowOf(ana)?.default_profile || "general"; }
   let openGroup = null;      // the group of settings that is open on the analysis card (one at a time)
   // What a question about a dataset carries: for an analysis also the profile.
-  const about = id => (rowOf(id)?.analysis && !FILES ? { id, profile } : { id });
+  const about = id => (rowOf(id)?.analysis && !FILES ? { id, profile: profileFor(id) } : { id });
   // The groups of the Data list come from the collection (groups.csv,
   // 0.18.0): their order and their words. Without the file, or with data
   // published before 0.18.0, the page's own order and words (GROUP_ORDER).
@@ -325,7 +333,9 @@
   // state.styles). Each class's colour is a line of the theme (--q-high)
   // and its name the run's own word for it (the card's run.classes).
   const styleOf = id => state?.styles?.[id] || null;
-  const tokenOf = (style, group) => (style.colours || "--v-") + group;
+  // A group may name its own colour (core areas, 0.19.0: its roles take habitat
+  // quality's --q- colours, its water the app's water colour).
+  const tokenOf = (style, group) => (style.groups || []).find(one => one.id === group)?.colour || (style.colours || "--v-") + group;
   const groupColour = (style, group) => colour(tokenOf(style, group));
   const groupWordOf = (style, group) => t((style.words || "veg_") + group);
 
@@ -725,13 +735,14 @@
   // analysis out (change, Run, look: the map does not follow every
   // change). Published, the same settings are shown locked, with the
   // values the result was made with.
-  const hasResult = row => (FILES ? row.tables.length > 0 : (row.profiles_with_result || []).includes(profile));
+  const hasResult = row => (FILES ? row.tables.length > 0 : (row.profiles_with_result || []).includes(profileFor(row.id)));
   const num = (value, places = 1) => (value === null || value === undefined ? "–" : Number(value).toLocaleString(lang === "nl" ? "nl-NL" : "en-GB", { maximumFractionDigits: places }));
   // Analyses that are planned but not built yet: named, so the plan shows; they cannot be chosen.
-  const PLANNED = [["roles", "next"], ["connections", "later"]];
+  // Core areas (0.19.0) was "roles"; the network analysis comes next, the GES map after it.
+  const PLANNED = [["connections", "next"], ["ges_map", "later"]];
   const anLocked = () => !CAN.change || !!details[ana]?.locked;
   // A count in the analysis's own words ("4 areas"): the card says how.
-  const countText = (d, count) => (d?.count_label || "{count}").replaceAll("{count}", fmt(count));
+  const countText = (d, count) => ((Number(count) === 1 && d?.count_label_one) || d?.count_label || "{count}").replaceAll("{count}", fmt(count));
   // A class's name and colour on the map and in the Table: from the run's classes.
   const classOf = (id, value) => (details[id]?.run?.classes || []).find(one => one.id === value) || null;
   // A result's classes as one bar and a list: colour, name, amount, count.
@@ -758,12 +769,30 @@
       const locked = anLocked(), run = d.run, area = areaName();
       const result = !run ? `<p class="soft" id="an-not-run">${esc(t("an_not_run"))}</p>` : classesBlock(d, run.classes, "an-classes");
       const made = run ? t("an_made", { date: day(run.run_at), profile: d.profile_title || d.profile, seconds: num(run.seconds, 0), mark: run.settings_mark }) : "";
-      const picker = locked ? "" : `<label class="profilerow"><span class="soft small">${esc(t("an_profile"))}</span><select id="an-profile" aria-label="${esc(t("an_profile"))}">${(d.profiles || []).map(one => `<option value="${esc(one.id)}" ${one.id === d.profile ? "selected" : ""}>${esc(one.title)}${one.has_result ? "" : ` (${esc(t("an_profile_no_result"))})`}</option>`).join("")}</select></label>`;
+      // The profiles; grouped (town, landscape, network) when the analysis groups them,
+      // the network ones greyed: kept for the network analysis, shown but not run.
+      const option = one => `<option value="${esc(one.id)}" ${one.id === d.profile ? "selected" : ""} ${one.disabled ? 'class="off"' : ""}>${esc(one.title)}${one.disabled ? ` (${esc(one.disabled_note)})` : one.has_result ? "" : ` (${esc(t("an_profile_no_result"))})`}</option>`;
+      const list = d.profiles || [];
+      const options = list.some(one => one.group) ? [...new Set(list.map(one => one.group))].map(group => { const these = list.filter(one => one.group === group); return `<optgroup label="${esc(these[0].group_title || group)}">${these.map(option).join("")}</optgroup>`; }).join("") : list.map(option).join("");
+      const picker = locked || d.needs_files ? "" : `<label class="profilerow"><span class="soft small">${esc(t("an_profile"))}</span><select id="an-profile" aria-label="${esc(t("an_profile"))}">${options}</select></label>`;
+      // Lines under the result: values without a source, and what the result can't hold.
+      const lines = [...(run?.lines || []), ...(d.lines || [])];
+      const linesBlock = lines.length ? `<div class="an-lines" id="an-lines">${lines.map(line => `<p class="small soft">${esc(line)}</p>`).join("")}</div>` : "";
       const download = CAN.download && row.download ? `<a class="button" href="${esc(row.download.file)}" download>${esc(t("download"))}</a>` : "";
+      if (d.needs_files) {
+        // A collection from before 0.19.0: core areas needs two files, added only when asked.
+        body = `<p class="question" id="an-question">${esc(d.question)}</p>
+          <div class="notice" id="an-needs-files">${esc(d.needs_files_text || "")}</div>
+          ${locked ? "" : `<div class="acts"><button type="button" class="main" data-do="an-add-files">${esc(t("an_add_files"))}</button></div>`}`;
+        return `<div class="opened an" data-opened="${esc(row.id)}">
+      <div class="title"><h2 id="an-title">${esc(title(row))}</h2><span class="grow"></span><i class="dot will_harvest"></i></div>
+      <div class="inner">${body}</div></div>`;
+      }
       body = `<p class="question" id="an-question">${esc(d.question)}</p>
         ${picker}
         ${d.stale && !locked ? `<div class="notice warn" id="an-stale">${esc(t("an_stale"))}</div>` : ""}
         <div class="part"><span class="label">${esc(area ? t("an_result_inside", { area }) : t("an_h_result"))}</span>${result}</div>
+        ${linesBlock}
         ${run ? `<p class="soft small" id="an-made" title="${esc(made)}">${esc(t("an_ran", { date: shortDay(run.run_at) }))}</p>` : ""}
         ${d.problem && !locked ? `<p class="badtext small" id="an-problem">${esc(d.problem)}</p>` : ""}
         <div class="acts">${locked ? "" : `<button type="button" class="main" data-do="an-run" ${d.problem ? "disabled" : ""}>${esc(run ? t("an_run_again") : t("an_run"))}</button>`}<button type="button" data-do="an-settings" aria-pressed="${view === "settings"}">${esc(t("an_settings"))}</button><button type="button" data-do="open-limits">${esc(t("an_cant_tell"))}</button>${download}</div>`;
@@ -781,6 +810,7 @@
       <span class="soft">${esc(d?.analysis ? t("an_choices_profile", { profile: d.profile_title || d.profile }) : "")}</span>
       <span class="tools"><button type="button" class="icon x" data-do="an-settings-close" aria-label="${esc(t("close"))}" title="${esc(t("close"))}">${ICON.close}</button></span></div>`;
     if (!d?.analysis) { hero.innerHTML = head + `<div class="herobody"><p class="empty">${esc(d?.audit_problem || t("loading"))}</p></div>`; return; }
+    if (d.needs_files) { hero.innerHTML = head + `<div class="herobody an-settings"><div class="notice" id="an-needs-files-settings">${esc(d.needs_files_text || "")}</div>${anLocked() ? "" : `<div class="acts"><button type="button" class="main" data-do="an-add-files">${esc(t("an_add_files"))}</button></div>`}</div>`; return; }
     const locked = anLocked();
     const groups = (d.groups || []).map(group => {
       const open = openGroup === group.id;
@@ -793,13 +823,14 @@
         ${open ? `<div class="an-inside">${inside}</div>` : ""}</section>`;
     }).join("");
     // Profiles: "Save as" and "Reset" only in the app; the picker is on the small card.
-    const saving = locked ? `<p class="soft small" id="an-locked">${esc(t("an_locked"))}</p>` : `<details class="an-kinds" id="an-saving"><summary>${esc(t("an_save_as"))}</summary><p class="soft small" style="margin:4px 0 6px">${esc(t("an_save_hint"))}</p>
+    const saving = locked ? `<p class="soft small" id="an-locked">${esc(t("an_locked"))}</p>` : d.can_save === false ? "" : `<details class="an-kinds" id="an-saving"><summary>${esc(t("an_save_as"))}</summary><p class="soft small" style="margin:4px 0 6px">${esc(t("an_save_hint"))}</p>
         <div class="pair"><input type="text" id="an-save-name" autocomplete="off" maxlength="60" placeholder="${esc(t("an_save_name"))}" aria-label="${esc(t("an_save_as"))}"><button type="button" data-do="an-save">${esc(t("an_save"))}</button></div>
         <p class="small badtext" id="an-save-err"></p>
         ${d.profile === "general" && d.changed ? `<p class="small soft" style="margin:8px 0 4px">${esc(t("an_changed_count", { count: d.changed }))}</p><button type="button" data-do="an-reset">${esc(t("an_reset_general"))}</button>` : ""}</details>`;
     const keep = $("hero").querySelector(".herobody")?.scrollTop || 0;
     hero.innerHTML = head + `<div class="herobody an-settings">
       ${d.stale && !locked ? `<div class="notice warn" id="an-stale-settings">${esc(t("an_stale"))}</div>` : ""}
+      ${(d.warnings || []).length && !locked ? `<div class="notice warn" id="an-warnings"><b>${esc(t("an_check"))}</b><br>${d.warnings.map(esc).join("<br>")}</div>` : ""}
       <div class="part"><span class="label">${esc(t("made_from"))}</span><div class="chips" id="an-made-from">${(d.data || []).map(one => { const from = rowOf(one.id); return `<button type="button" data-made-from="${esc(one.id)}"><i class="dot ${from ? dotOf(from) : ""}"></i>${esc(from ? title(from) : one.title)}</button>`; }).join("")}</div></div>
       <div class="part"><span class="label">${esc(t("an_h_choices"))}</span><p class="small badtext" id="an-err" style="margin:0"></p><div class="an-groups">${groups}</div>${saving}</div></div>`;
     hero.querySelector(".herobody").scrollTop = keep;
@@ -812,8 +843,11 @@
       <table><tbody>${(block.rows || []).map(one => `<tr><td>${esc(one.cells[0])}${one.sub ? `<br><span class="soft small">${esc(one.sub)}</span>` : ""}</td>${one.cells.slice(1).map(cell => `<td class="small">${String(cell).split("\n").map(esc).join("<br>")}</td>`).join("")}</tr>`).join("")}</tbody></table></details>`;
   }
   function control(entry, one, locked) {
-    const mark = `data-an-setting="${esc(entry.id)}" data-an-key="${esc(one.key)}"`, off = locked ? "disabled" : "";
+    const mark = `data-an-setting="${esc(entry.id)}" data-an-key="${esc(one.key)}"`, off = locked || one.read_only ? "disabled" : "";
     const named = one.label ? `<span class="an-name">${esc(one.label)}</span>` : "";
+    // A value that is a list or a table of numbers is shown as words (0.19.0).
+    if (one.kind === "text")
+      return `<span class="an-text">${named}<span>${esc(one.value)}</span></span>`;
     if (one.kind === "switch")
       return `<label class="an-switch">${named}<input type="checkbox" role="switch" ${mark} ${one.value ? "checked" : ""} ${off} aria-label="${esc(one.label || entry.label)}"><span>${esc(one.value ? t("an_yes") : t("an_no"))}</span></label>`;
     if (one.kind === "pick")
@@ -821,7 +855,7 @@
     if (one.kind === "ticks")
       return `<div class="an-ticks">${one.choices.map(c => `<label><input type="checkbox" ${mark} data-an-tick="${esc(c.value)}" ${one.value.includes(c.value) ? "checked" : ""} ${off}><span>${esc(c.label)}</span></label>`).join("")}</div>`;
     const unit = one.unit ? t("an_unit_" + one.unit) : "";
-    return `<label class="an-number">${named}<input type="number" ${mark} value="${esc(one.value)}" min="${one.low}" ${one.high !== null && one.high !== undefined ? `max="${one.high}"` : ""} step="${one.whole ? 1 : "any"}" ${off} aria-label="${esc(one.label || entry.label)}"><span>${esc(unit)}</span></label>`;
+    return `<label class="an-number">${named}<input type="number" ${mark} value="${esc(one.value)}" ${one.low !== null && one.low !== undefined ? `min="${one.low}"` : ""} ${one.high !== null && one.high !== undefined ? `max="${one.high}"` : ""} step="${one.whole ? 1 : "any"}" ${off} aria-label="${esc(one.label || entry.label)}"><span>${esc(unit)}</span></label>`;
   }
   // Is a field shown? The card says when: only while another field of the
   // same setting has one of the values "in", or none of "not_in".
@@ -832,15 +866,31 @@
     if (when.not_in) return !when.not_in.includes(value);
     return true;
   }
+  // Where a value comes from (0.19.0): a small label, "from source", "derived"
+  // or "no source yet", and the source's title as a link. The page decides the
+  // label itself when the card says nothing (a card published before 0.19.0):
+  // a value that does not say where it comes from has no source yet.
+  function basisLabel(entry) {
+    const basis = entry.basis || "no_source";
+    return `<span class="flag basis ${basis === "no_source" ? "warn" : ""}" data-basis="${esc(basis)}">${esc(t("an_basis_" + basis))}</span>`;
+  }
+  function sourceLine(entry) {
+    const source = entry.source; if (!source) return "";
+    const named = source.link ? `<a href="${esc(source.link)}" target="_blank" rel="noopener">${esc(source.title)}</a>` : esc(source.title);
+    return `<p class="small an-source"><span class="soft">${esc(t("an_source"))}</span> ${named}${entry.where ? ` · ${esc(entry.where)}` : ""}</p>`;
+  }
   function entryBox(entry, locked) {
     const changed = entry.fields.some(one => one.changed);
     const fields = entry.fields.filter(one => fieldShown(entry, one));
+    const backWord = entry.back_label || t("an_back");
+    const canBack = changed && !locked && !entry.read_only && (entry.back === undefined || entry.back === "table");
     return `<div class="an-entry ${changed && !locked ? "changed" : ""}" data-an-entry="${esc(entry.id)}">
-      <div class="an-head"><b>${esc(entry.label)}</b>${changed && !locked ? `<span class="flag warn">${esc(t("an_changed_mark"))}</span>` : ""}</div>
+      <div class="an-head"><b>${esc(entry.label)}</b>${basisLabel(entry)}${changed && !locked ? `<span class="flag warn">${esc(t("an_changed_mark"))}</span>` : ""}</div>
       ${entry.about ? `<p class="soft small">${esc(entry.about)}</p>` : ""}
-      <div class="an-controls">${fields.map(one => control(entry, one, locked)).join("")}</div>
+      ${fields.length ? `<div class="an-controls">${fields.map(one => control(entry, one, locked)).join("")}</div>` : ""}
       ${entry.reason ? `<p class="small an-reason"><span class="soft">${esc(t("an_reason"))}</span> ${esc(entry.reason)}</p>` : ""}
-      ${changed && !locked ? `<button type="button" class="quiet small" data-an-back="${esc(entry.id)}">↺ ${esc(t("an_back"))}</button>` : ""}</div>`;
+      ${sourceLine(entry)}
+      ${canBack ? `<button type="button" class="quiet small" data-an-back="${esc(entry.id)}">↺ ${esc(backWord)}</button>` : ""}</div>`;
   }
 
   // Overview of an analysis: the result; in the app also "before and now"
@@ -853,7 +903,7 @@
     if (!d?.analysis) { hero.innerHTML = head + `<div class="herobody"><p class="empty">${esc(d?.audit_problem || t("loading"))}</p></div>`; return; }
     const run = d.run, tiles = [];
     tiles.push(tile({ title: t("an_h_result"), kindof: t("an_ov_classes"), sub: run ? t("an_ran", { date: shortDay(run.run_at) }) : "",
-      body: `<div class="chart col" id="an-ov-result">${run ? classesBlock(d, run.classes) + (run.total ? `<p class="soft small" style="margin:8px 0 0">${esc(t("an_total"))}: ${num(run.total.amount, 0)} ${esc(run.total.unit)} · ${esc(countText(d, run.total.count))}</p>` : "") : `<p class="soft">${esc(t("an_not_run"))}</p>`}</div>` }, 'data-an-tile="result"'));
+      body: `<div class="chart col" id="an-ov-result">${run ? classesBlock(d, run.classes) + (run.total ? `<p class="soft small" style="margin:8px 0 0">${esc(t("an_total"))}: ${num(run.total.amount, 0)} ${esc(run.total.unit)} · ${esc(countText(d, run.total.count))}</p>` : "") + [...(run.lines || []), ...(d.lines || [])].map(line => `<p class="soft small" style="margin:6px 0 0">${esc(line)}</p>`).join("") : `<p class="soft">${esc(t("an_not_run"))}</p>`}</div>` }, 'data-an-tile="result"'));
     // Before and now: only in the app, where runs are made.
     if (!anLocked() && run?.previous_classes?.length) {
       const before = run.previous_classes, now = run.classes;
@@ -901,7 +951,11 @@
   }
   function setProfile(name) {
     profile = name;
-    try { localStorage.setItem("nb-profile", name); } catch (e) { /* no storage */ }
+    if (ana) anProfiles[ana] = name;
+    try {
+      localStorage.setItem("nb-profiles", JSON.stringify(anProfiles));
+      if (ana === "habitat_quality" || !ana) localStorage.setItem("nb-profile", name);
+    } catch (e) { /* no storage */ }
   }
   async function changeSetting(el) {
     const d = el.dataset, detail = details[ana];
@@ -923,6 +977,11 @@
   async function backToStart(id) {
     const entry = details[ana]?.groups?.flatMap(group => group.entries).find(one => one.id === id);
     if (!entry) return;
+    // The app's whole table back, with its source (0.19.0, core areas).
+    if (entry.back === "table") {
+      try { await analysisSend("/back", { setting: id }); } catch (error) { renderHero(); if ($("an-err")) $("an-err").textContent = error.message; }
+      return;
+    }
     try { for (const one of entry.fields.filter(field => field.changed)) await analysisSend("/setting", { setting: id, key: one.key, value: one.start }); }
     catch (error) { renderHero(); if ($("an-err")) $("an-err").textContent = error.message; }
   }
@@ -1289,7 +1348,7 @@
   function setMode(name) {
     if (name === "analysis" && !rows.some(row => row.analysis)) name = "data";
     mode = name;
-    if (mode === "analysis") { ana = ana && rowOf(ana) ? ana : (rows.find(row => row.analysis) || {}).id || null; panel = null; }
+    if (mode === "analysis") { ana = ana && rowOf(ana) ? ana : (rows.find(row => row.analysis) || {}).id || null; syncProfile(); panel = null; }
     if (view === "settings" && mode !== "analysis") view = "map";
     showPicked(null);
     if (popup) popup.remove();
@@ -1351,7 +1410,7 @@
   // A dataset with more shapes than the map gets at once is drawn from a
   // tile file the app makes (website/drawing.py): key -> the file's address.
   const tiled = new Map(), waitingTiles = new Set(), noTiles = new Set();
-  const tileKey = id => (rowOf(id)?.analysis ? `${id}|${profile}` : id);
+  const tileKey = id => (rowOf(id)?.analysis ? `${id}|${profileFor(id)}` : id);
   // The letter shapes are kept with the app. A range of letters the app
   // does not have (a rare sign) must not stop a map piece from drawing,
   // so a missing file is answered as "no letters" (the "nbfont" protocol).
@@ -1631,10 +1690,16 @@
   function paintOf(row) {
     const style = styleOf(row.id);
     if (style) {
-      const fill = ["match", ["to-string", ["get", style.column]], ...style.groups.flatMap(group => [group.values, groupColour(style, group.id)]), colour("--v-other")];
-      const pale = style.groups.filter(group => hasToken(tokenOf(style, group.id) + "-edge"));
-      const edge = pale.length ? ["match", ["to-string", ["get", style.column]], ...pale.flatMap(group => [group.values, colour(tokenOf(style, group.id) + "-edge")]), clear] : null;
-      return { fill, edge, edgeWidth: 0.6, edgeFade, solid: 1, line: fill };
+      // A group marked "outline" (water core areas) is drawn as an outline, not filled;
+      // its lines are drawn as lines in its colour.
+      const what = ["to-string", ["get", style.column]];
+      const filled = style.groups.filter(group => !group.outline), outlined = style.groups.filter(group => group.outline);
+      const fill = ["match", what, ...filled.flatMap(group => [group.values, groupColour(style, group.id)]), ...outlined.flatMap(group => [group.values, clear]), colour("--v-other")];
+      const line = ["match", what, ...style.groups.flatMap(group => [group.values, groupColour(style, group.id)]), colour("--v-other")];
+      const pale = filled.filter(group => hasToken(tokenOf(style, group.id) + "-edge"));
+      const edge = pale.length ? ["match", what, ...pale.flatMap(group => [group.values, colour(tokenOf(style, group.id) + "-edge")]), clear] : null;
+      const outline = outlined.length ? ["match", what, outlined.flatMap(group => group.values), true, false] : null;
+      return { fill, edge, edgeWidth: 0.6, edgeFade, solid: 1, line, outline };
     }
     const role = row.role || "subject";
     const column = colourColumn(row.id), p = profileOf(row.id);
@@ -1705,6 +1770,11 @@
       map.addLayer({ id: layers[1], type: "line", ...from, metadata: dataset, filter: inside("Polygon"), paint: { "line-color": paint.edge || "rgba(0, 0, 0, 0)", "line-width": paint.edgeWidth, "line-opacity": focus && paint.edge ? (paint.edgeFade || 1) : 0 } }, "nb-outline");
       map.addLayer({ id: layers[2], type: "line", ...from, metadata: dataset, filter: inside("LineString"), paint: { "line-color": paint.line, "line-width": 2, "line-opacity": quiet } }, "nb-outline");
       map.addLayer({ id: layers[3], type: "circle", ...from, metadata: dataset, filter: inside("Point"), paint: { "circle-color": paint.line, "circle-radius": 4.2, "circle-opacity": quiet, "circle-stroke-color": colour("--paper"), "circle-stroke-width": 1, "circle-stroke-opacity": quiet } }, "nb-outline");
+      if (paint.outline) {
+        // Areas drawn as an outline only (water core areas): a line along their edge.
+        layers.push(`${source}-outline`);
+        map.addLayer({ id: layers[4], type: "line", ...from, metadata: dataset, filter: ["all", inside("Polygon"), paint.outline], paint: { "line-color": paint.line, "line-width": 1.8, "line-opacity": quiet } }, "nb-outline");
+      }
       drawn.set(id, { source, layers, clickable: layers, focus, tiles, paint: paintKey(id) });
     }
     // In the order they are wanted: the subject last, so it lies on top
@@ -2739,7 +2809,7 @@
         $("strip").className = "card " + (failed ? "busy" : "");
         if (told.action === "area_set" && !failed) { panel = null; draft = null; preview = null; drawDraft(); }
         // An analysis was run: the card opens on what changed since the run before.
-        jobJustRan = told.action === "habitat" && !failed;
+        jobJustRan = ["habitat", "core-areas"].includes(told.action) && !failed;
         await reload(told.action === "area_set");
         if (told.action === "check" && !failed) $("stripmsg").textContent = summary(told);
         jobActive = false;
@@ -2759,7 +2829,7 @@
     if (told.action === "area_set") return result.failed ? t("failed") : t("area_saved");
     if (told.action === "share") return result.failed ? t("failed") : t("shared", { file: result.file || "", count: fmt((result.datasets || []).length) });
     if (told.action === "publish") return result.failed ? t("failed") : t("published_done", { folder: result.folder || "", count: fmt((result.datasets || []).length) });
-    if (told.action === "habitat") return result.failed ? t("failed") : result.said || t("done");
+    if (told.action === "habitat" || told.action === "core-areas") return result.failed ? t("failed") : result.said || t("done");
     if (told.action === "harvest_add") return result.failed ? (jobLines.filter(line => line.trim() && !line.startsWith("@@")).slice(-1)[0] || t("failed")) : t("own_added", { title: ownSaving?.title || (result.added || []).join(", ") });
     if (told.action === "harvest_remove") return result.failed ? (jobLines.filter(line => line.trim() && !line.startsWith("@@")).slice(-1)[0] || t("failed")) : t("own_removed", { title: ownSaving?.title || (result.removed || []).join(", ") });
     if (told.action === "fetch_new") {
@@ -2845,6 +2915,7 @@
       if (sel) shown.add(sel);
     }
     ana = ana || (rows.find(row => row.analysis) || {}).id || null;
+    syncProfile();
     if (mode === "analysis" && !ana) mode = "data";
     details = {}; profiles = {}; profileWait.clear(); rowsPage = null;
     const changedLook = JSON.stringify(look) !== JSON.stringify(state.style);
@@ -3206,7 +3277,9 @@
       if (d.found) { closeMenus(); closeSearch(); if (sheet) closeSheet(); $("q").value = ""; setView(view === "table" ? "table" : "map"); await openDataset(d.found); const card = $("left").querySelector("[data-opened]"); if (card) card.scrollIntoView({ block: "nearest" }); return; }
       if (d.place !== undefined) { const place = places[Number(d.place)]; closeMenus(); closeSearch(); if (place && map) { setView("map"); opening = false; map.flyTo({ center: place.at, zoom: { gemeente: 11, woonplaats: 12.5, wijk: 13.5, buurt: 14.5, weg: 15.5 }[place.kind] || 13 }); } return; }
       if (d.tile) { await openDataset(d.tile); setView("overview"); return; }
-      if (d.analysis) { ana = d.analysis; rowsPage = null; raisePanel(); setMode("analysis"); return; }
+      if (d.analysis) { ana = d.analysis; syncProfile(); rowsPage = null; raisePanel(); setMode("analysis"); return; }
+      // Made from: a dataset opens in Data; an analysis (core areas is made from habitat quality) is chosen here.
+      if (d.madeFrom && rowOf(d.madeFrom)?.analysis) { ana = d.madeFrom; syncProfile(); rowsPage = null; setMode("analysis"); setView("map"); return; }
       if (d.madeFrom) { await openDataset(d.madeFrom); setView("map"); return; }
       // Overview's compare: show one of the two profiles on the map (it becomes the chosen one everywhere).
       if (d.showProfile) { setView("map"); await chooseProfile(d.showProfile); return; }
@@ -3304,6 +3377,7 @@
           try { await analysisSend("/save", { title: name }); if (mapReady) { removeDataset(ana); drawDatasets(); } }
           catch (error) { if ($("an-save-err")) $("an-save-err").textContent = error.message; } break; }
         case "an-reset": await analysisSend("/reset", {}); break;
+        case "an-add-files": await analysisSend("/add_files", {}); await reload(false); break;
         case "share-now": await shareNow(); break;
         case "own-add": closeMenus(); ownPick(); break;
         case "own-save": await ownSave(); break;

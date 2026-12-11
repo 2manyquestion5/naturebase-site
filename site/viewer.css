@@ -236,6 +236,15 @@ button.eye:hover { background: var(--wash-strong); }
 .an-ticks { display: flex; flex-wrap: wrap; gap: 4px 14px; }
 .an-ticks label { display: flex; align-items: center; gap: 6px; }
 .an-reason { margin: 6px 0 0; }
+/* Where a value comes from (0.19.0): a small label after the name, the source under the reason. */
+.an-head { align-items: baseline; }
+.an-head b { flex: 1; }
+.flag.basis { color: var(--soft); }
+.an-source { margin: 4px 0 0; }
+.an-text { display: flex; align-items: baseline; gap: 8px; }
+.an-lines { margin: 6px 0 2px; }
+.an-lines p { margin: 2px 0; }
+option.off { color: var(--soft); }
 .an-kinds { margin: 8px 0; font-size: 12.5px; }
 .an-kinds summary { cursor: pointer; color: var(--soft); }
 .an-list { margin: 6px 0; padding-left: 18px; }
