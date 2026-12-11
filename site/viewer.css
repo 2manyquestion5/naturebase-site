@@ -340,6 +340,32 @@ table.rows td.id { font: 11.5px/1 ui-monospace, "SF Mono", Menlo, Consolas, mono
 @keyframes slide { from { margin-left: -30%; } to { margin-left: 100%; } }
 #log { max-height: 180px; overflow: auto; background: var(--wash); border-radius: 8px; padding: 8px 10px; font-size: 11.5px; margin: 10px 0 2px; white-space: pre-wrap; }
 
+/* ---- bring your own data (0.18.0): Add data, the drop's overlay, the review card */
+.left .cardhead .adddata { min-height: 28px; padding: 0 10px; border-radius: 8px; font-size: 12.5px; font-weight: 550; background: var(--wash); align-self: center; white-space: nowrap; }
+.left .cardhead .adddata:hover { background: var(--wash-strong); }
+.left .cardhead .grow { flex: 1; }
+#dropveil { position: fixed; inset: 0; z-index: 60; background: var(--veil); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); display: flex; align-items: center; justify-content: center; pointer-events: none; }
+#dropveil[hidden] { display: none; }
+#dropveil .card { padding: 22px 28px; border-radius: 16px; box-shadow: inset 0 0 0 2px var(--ink), var(--shadow-small); font: 500 19px/1.3 var(--serif); }
+#dropveil.refuse .card { box-shadow: inset 0 0 0 2px var(--soft), var(--shadow-small); color: var(--soft); }
+#sheetbody .field { display: flex; flex-direction: column; gap: 4px; margin: 10px 0; }
+#sheetbody .field > span { font-size: 12.5px; font-weight: 550; }
+#sheetbody .radio.inline { display: inline-flex; padding: 6px 10px; }
+#sheetbody .guessed { font-size: 11px; font-weight: 450; color: var(--soft); background: var(--wash); border-radius: 6px; padding: 1px 6px; margin-left: 4px; white-space: nowrap; }
+#sheetbody .guessed .linklike { font-size: 11px; margin-left: 2px; }
+#sheetbody .ownlayer { border-top: 1px solid var(--hairline); margin-top: 14px; }
+#sheetbody .ownlayername { font-family: inherit; font-size: 13px; color: var(--soft); }
+#sheetbody .ownshared { border-top: 1px solid var(--hairline); margin-top: 16px; padding-top: 4px; }
+.ownpreview { display: block; width: 100%; max-height: 220px; background: var(--wash); border-radius: 10px; margin: 8px 0; }
+.ownpreview path { vector-effect: non-scaling-stroke; }
+.ownpreview .whole { fill: none; stroke: var(--soft); stroke-width: 1; stroke-dasharray: 3 3; }
+.ownpreview .core { fill: none; stroke: var(--ink); stroke-width: 1.5; }
+.ownpreview .sa { fill: var(--d-green); fill-opacity: .55; stroke: var(--d-green); stroke-width: .6; }
+.ownpreview .sl { fill: none; stroke: var(--d-water); stroke-width: 1.2; }
+.ownpreview .sp { fill: var(--d-species); stroke: none; }
+/* the website's links and date at the end of the Data list (0.18.0): read once, not pinned */
+.left .listfoot { margin: 14px 22px 4px; padding-top: 10px; border-top: 1px solid var(--hairline); display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--soft); }
+
 /* ---- a sheet: a card in the middle of the screen */
 .sheet { position: fixed; inset: 0; z-index: 50; background: var(--veil); backdrop-filter: blur(5px); -webkit-backdrop-filter: blur(5px); display: flex; align-items: center; justify-content: center; padding: 24px; }
 #sheetbody { width: min(620px, 100%); max-height: calc(100vh - 48px); overflow: auto; padding: 26px 28px 24px; position: relative; scrollbar-width: thin; }

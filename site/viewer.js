@@ -229,7 +229,17 @@
   let openGroup = null;      // the group of settings that is open on the analysis card (one at a time)
   // What a question about a dataset carries: for an analysis also the profile.
   const about = id => (rowOf(id)?.analysis && !FILES ? { id, profile } : { id });
-  const groupWord = group => WORDS.en["group_" + group.replace(/ /g, "_")] ? t("group_" + group.replace(/ /g, "_")) : (group || t("group_other"));
+  // The groups of the Data list come from the collection (groups.csv,
+  // 0.18.0): their order and their words. Without the file, or with data
+  // published before 0.18.0, the page's own order and words (GROUP_ORDER).
+  let groupList = null;      // /catalogue's group_list: [{ id, name_en, name_nl }]
+  const groupsShown = () => groupList || GROUP_ORDER.map(id => ({ id, name_en: "", name_nl: "" }));
+  const groupOrder = () => groupsShown().map(one => one.id);
+  const groupWord = group => {
+    const own = groupList?.find(one => one.id === group);
+    if (own && (own["name_" + lang] || own.name_en || own.name_nl)) return own["name_" + lang] || own.name_en || own.name_nl;
+    return WORDS.en["group_" + group.replace(/ /g, "_")] ? t("group_" + group.replace(/ /g, "_")) : (group || t("group_other"));
+  };
   const rowOf = id => rows.find(row => row.id === id);
   const stateWord = state => capital(WORDS[lang]["plan_state_" + state] || state);
   const isProtection = row => (row?.role || "").startsWith("protection");
@@ -257,7 +267,7 @@
   // it the largest one. Protection only when there is nothing else.
   const firstChoice = () => {
     const drawable = listed().filter(row => harvested(row) && hasShapes(row));
-    const place = row => (GROUP_ORDER.indexOf(row.group) + 1 || 99);
+    const place = row => (groupOrder().indexOf(row.group) + 1 || 99);
     const best = drawable.filter(row => !isProtection(row)).sort((a, b) => place(a) - place(b) || (b.count || 0) - (a.count || 0))[0];
     return (best || drawable[0] || {}).id || null;
   };
@@ -428,9 +438,11 @@
 
   // --------------------------------------------------------- the top cards
   function attentionList() {
-    return listed().filter(needsAttention).map(row => ({
+    return [...listed().filter(needsAttention).map(row => ({
       row, fix: row.needs_account ? "fill" : row.state === "failed" ? "retry" : "update",
-      why: row.needs_account ? t("att_account") : row.state === "failed" ? t("att_failed") : row.new_version ? t("att_new") : t("att_area") }));
+      why: row.needs_account ? t("att_account") : row.state === "failed" ? t("att_failed") : row.new_version ? t("att_new") : t("att_area") })),
+      // A dataset you added without an owner or licence (0.18.0): its fix opens its Details.
+      ...listed().filter(row => row.added && row.terms_missing?.length).map(row => ({ row, fix: "details", why: t("att_terms") }))];
   }
   function renderBar() {
     document.documentElement.lang = lang;
@@ -495,7 +507,7 @@
     $("explist").innerHTML = [item("open-publish", t("menu_publish")), item("open-share", t("share"))].join("");
   }
   function renderAttention() {
-    const label = { fill: t("fix_fill"), update: t("fix_update"), retry: t("fix_retry") };
+    const label = { fill: t("fix_fill"), update: t("fix_update"), retry: t("fix_retry"), details: t("fix_details") };
     $("attlist").innerHTML = `<div class="head label">${esc(t("attention_title"))}</div>` + attentionList().map(({ row, fix, why }) =>
       `<div class="line" data-att="${esc(row.id)}"><span class="what"><b>${esc(title(row))}</b><small>${esc(why)}</small></span><button type="button" data-fix="${fix}" data-fix-id="${esc(row.id)}">${esc(label[fix])}</button></div>`).join("");
   }
@@ -591,6 +603,8 @@
     if (CAN.change && row.needs_area_update) notices.push(`<div class="notice warn">${esc(t("needs_area"))}</div>`);
     if (CAN.change && row.new_version) notices.push(`<div class="notice warn">${esc(t("new_version"))}</div>`);
     if (CAN.change && !harvested(row) && row["explanation_" + lang]) notices.push(`<div class="notice">${esc(row["explanation_" + lang])}</div>`);
+    // A dataset you added yourself without an owner or licence: a warning, never a block (0.18.0).
+    if (CAN.change && row.added && row.terms_missing?.length) notices.push(`<div class="notice warn" id="terms-missing">${esc(t("own_missing_terms"))} <button type="button" class="linklike" data-do="own-details">${esc(t("own_details"))}</button></div>`);
     let body = "";
     if (hasShapes(row)) {
       if (!p) body = `<p class="working" data-working="${esc(row.id)}">${esc(t("working_out"))}</p>`;
@@ -611,9 +625,9 @@
       <div class="inner">
         ${description ? `<p class="about">${esc(description)}</p>` : ""}
         <p class="facts1">${facts.map(esc).join(" · ")}</p>
-        ${others.length ? `<p class="also">${esc(t("also_versions"))} ${others.reverse().map(one => `<button type="button" class="linklike" data-version="${esc(one.id)}">${esc(one.year || title(one))}</button>`).join(" · ")}</p>` : ""}
+        ${others.length ? `<p class="also">${esc(t("also_versions"))} ${others.reverse().map(one => `<button type="button" class="linklike" data-version="${esc(one.id)}">${esc(one.year || one.version || title(one))}</button>`).join(" · ")}</p>` : ""}
         ${notices.join("")}${body}
-        <div class="acts">${canUpdate ? `<button type="button" data-do="update-one">${ICON.update}${esc(t(harvested(row) ? "update" : "fetch"))}</button>` : ""}<button type="button" data-do="open-about">${esc(t("about"))}</button>${download}</div>
+        <div class="acts">${canUpdate ? `<button type="button" data-do="update-one">${ICON.update}${esc(t(harvested(row) ? "update" : "fetch"))}</button>` : ""}<button type="button" data-do="open-about">${esc(t("about"))}</button>${download}${CAN.change && row.added ? `<button type="button" data-do="own-details" id="own-details">${esc(t("own_details"))}</button><button type="button" data-do="own-remove" id="own-remove">${esc(t("own_remove"))}</button>` : ""}</div>
       </div></div>`;
   }
   // Keep as default and Back to automatic (the app only, 0.16.0), under
@@ -661,7 +675,7 @@
     const rest = all.filter(row => !harvested(row) && !needsAttention(row) && !versionsOf(row).some(harvested));
     const harvestedCount = all.filter(harvested).length;
     const groupOf = row => (isProtection(row) ? "protection" : row.group);
-    const order = ["protection", ...GROUP_ORDER];
+    const order = ["protection", ...groupOrder()];
     const groups = [...new Set(mine.map(groupOf))].sort((a, b) => (order.indexOf(a) + 1 || 99) - (order.indexOf(b) + 1 || 99));
     // Protection comes last: it frames the data, it is not the subject.
     groups.sort((a, b) => (a === "protection") - (b === "protection"));
@@ -669,13 +683,19 @@
     const body = groups.map(group => `<div class="group label">${esc(word(group))}</div>` + mine.filter(row => groupOf(row) === group).map(row => rowLine(row)).join("")).join("");
     const more = rest.length ? `<div class="more"><button type="button" data-do="more" aria-expanded="${showMore}">${esc(t("more_datasets", { count: fmt(rest.length) }))} ${showMore ? ICON.down : ICON.right}</button></div>
       ${showMore ? `<div class="morelist">${rest.map(row => rowLine(row, CAN.change)).join("")}</div>` : ""}` : "";
-    const foot = CAN.change ? dataActions() : FILES ? `<div class="foot"><button type="button" class="linklike" data-do="open-fit">${esc(t("fit_button"))}</button><button type="button" class="linklike" data-do="open-setup">${esc(t("setup_button"))}</button>
+    // The app's foot is made of actions and stays pinned. The website's foot
+    // (the links and the date) is read once, at the end: it sits inside the
+    // scrolling list, after the last dataset and "More datasets" (0.18.0).
+    const foot = CAN.change ? dataActions() : "";
+    const listFoot = FILES ? `<div class="listfoot" id="list-foot"><button type="button" class="linklike" data-do="open-fit">${esc(t("fit_button"))}</button><button type="button" class="linklike" data-do="open-setup">${esc(t("setup_button"))}</button>
       ${state?.download_all ? `<a href="${esc(state.download_all.file)}" download>${esc(t("download_all"))} (${bytes(state.download_all.bytes)})</a>` : ""}
       ${state?.published ? `<span>${esc(t("published_on", { date: state.published }))}</span>` : ""}</div>` : "";
-    $("left").innerHTML = `<div class="scroll"><div class="cardhead"><h1>${esc(t("your_data"))}</h1><span class="soft small num" id="harvested-count">${esc(t("n_of_m", { n: fmt(harvestedCount), m: fmt(dataRows().length) }))}</span></div>
+    // Add data (0.18.0): the app only; the same as dropping a file on the Data tab.
+    const addData = CAN.change && state?.collection ? `<button type="button" class="pill adddata" data-do="own-add" id="own-add" title="${esc(t("own_add_about"))}">+ ${esc(t("own_add"))}</button>` : "";
+    $("left").innerHTML = `<div class="scroll"><div class="cardhead"><h1>${esc(t("your_data"))}</h1>${addData}<span class="grow"></span><span class="soft small num" id="harvested-count">${esc(t("n_of_m", { n: fmt(harvestedCount), m: fmt(dataRows().length) }))}</span></div>
       ${!hasArea && CAN.change ? `<div class="notice" style="margin:0 22px 8px">${esc(t("no_area"))} <button type="button" class="linklike" data-do="open-area">${esc(t("choose_area"))}</button></div>` : ""}
       ${FILES ? `<p class="intro">${esc(t("files_intro"))}</p>` : ""}
-      ${body || `<p class="intro">${esc(t("nothing_harvested"))}</p>`}${more}</div>${foot}`;
+      ${body || `<p class="intro">${esc(t("nothing_harvested"))}</p>`}${more}${listFoot}</div>${foot}`;
   }
 
 
@@ -1794,12 +1814,16 @@
   function closeSheet() {
     // Without a collection there is nothing behind the setup: it stays.
     if (sheet?.name === "collection" && !state?.collection) return;
+    // A review card closed in any way (its cross, Escape, Cancel) leaves no trace (0.18.0).
+    const leaving = sheet?.name === "own" ? ownCard : null;
     sheet = null; $("sheet").hidden = true; delete document.body.dataset.sheet;
+    if (leaving) ownCancel(leaving);
   }
   function renderSheet() {
     if (!sheet) return;
     const draw = { about: renderAbout, accounts: renderAccounts, look: renderLook, publish: renderPublish, settings: renderSettings,
-                   collection: renderCollection, guide: renderGuide, limits: renderLimits, gear: renderGear }[sheet.name];
+                   collection: renderCollection, guide: renderGuide, limits: renderLimits, gear: renderGear,
+                   own: renderOwn, ownDetails: renderOwnDetails, ownRemove: renderOwnRemove }[sheet.name];
     if (draw) draw();
   }
 
@@ -1999,7 +2023,7 @@
   function openShare() {
     const can = rows.filter(row => row.shareable);
     if (!can.length) { stripMessage(t("share_nothing")); return; }
-    $("sheetbody").innerHTML = `<h2 id="sheet-title">${esc(t("share_title"))}</h2><p class="soft">${esc(t("share_hint"))}</p>
+    $("sheetbody").innerHTML = `<h2 id="sheet-title">${esc(t("share_title"))}</h2><p class="soft">${esc(t("share_hint"))}</p>${ownTermsNote(can)}
       <p class="small soft">${esc(t("share_relevant_note"))}</p>
       <div class="acts" style="margin-top:4px"><button type="button" data-share-all="1">${esc(t("select_all"))}</button><button type="button" data-share-all="0">${esc(t("select_none"))}</button></div>
       <div class="ticks">${can.map(row => `<label><input type="checkbox" data-share="${esc(row.id)}" ${row.relevant ? "checked" : ""}><span class="grow">${esc(title(row))}</span><span class="soft small num">${row.count === null ? "" : fmt(row.count)}</span></label>`).join("")}</div>
@@ -2024,6 +2048,382 @@
       await startAction("/share", { ids, raw: $("share-raw").checked });
       closeSheet();
     } catch (error) { $("share-err").textContent = error.message; }
+  }
+
+  // ---------------------------------------------- bring your own data (0.18.0)
+  // The problem this solves: a file of your own (from a colleague, from
+  // QGIS, a GPS track) had no way into the collection but a hand-written
+  // catalogue row. Now it is dropped on the Data tab, or picked with Add
+  // data, and comes in like this:
+  //
+  //   the upload      each file goes to the app on its own, as it is
+  //                   (/api/viewer/upload); the app keeps it in a waiting
+  //                   folder and checks what it really is
+  //   the cards       what waits there, one source at a time
+  //                   (/incoming): each gets a review card with what the
+  //                   app read and guessed (/incoming/look)
+  //   Save, Cancel    Save runs "harvest add <file> --save ..." (the
+  //                   terminal's own command); Cancel leaves no trace
+  //   Details, Remove on the card of a dataset you added: change what the
+  //                   card said, or take it out again ("harvest remove")
+  //
+  // None of this exists on the published website (CAN.change).
+  let ownQueue = [];         // the sources still waiting for their card
+  let ownCard = null;        // the open review card
+  let ownSaving = null;      // what the running "harvest add" or "harvest remove" is about
+  let ownInput = null;       // the hidden file picker behind Add data
+  let ownCount = 0;          // how many sources this drop brought (the card's "File n of m")
+  const OWN_ACCEPT = ".gpkg,.geojson,.json,.zip,.gpx,.shp,.shx,.dbf,.prj,.cpg,.xml";
+  const ownShape = shape => (shape ? t("kind_" + shape) : t("kind_table"));
+  // The picker: several files at once (the parts of a shapefile belong together).
+  function ownPick() {
+    if (!ownInput) {
+      ownInput = document.createElement("input");
+      Object.assign(ownInput, { type: "file", multiple: true, accept: OWN_ACCEPT, hidden: true, id: "own-files" });
+      ownInput.addEventListener("change", () => ownBring([...ownInput.files]));
+      document.body.append(ownInput);
+    }
+    ownInput.value = "";
+    ownInput.click();
+  }
+  // One file to the app, as it is, with its name in a header; the strip shows how far it is.
+  function ownSend(file, token) {
+    return new Promise((resolve, reject) => {
+      const request = new XMLHttpRequest();
+      request.open("POST", "/api/viewer/upload");
+      request.setRequestHeader("X-Naturebase-Name", encodeURIComponent(file.name));
+      request.setRequestHeader("X-Naturebase-Language", lang);
+      if (token) request.setRequestHeader("X-Naturebase-Folder", token);
+      request.upload.onprogress = event => { if (event.lengthComputable) stripMessage(t("own_sending", { file: file.name, percent: Math.round(event.loaded / event.total * 100) })); };
+      request.onload = () => {
+        let told = {};
+        try { told = JSON.parse(request.responseText || "{}"); } catch (error) { /* not an answer of ours */ }
+        if (request.status === 200) resolve(told); else reject(new Error(told.problem || request.statusText));
+      };
+      request.onerror = () => reject(new Error(t("failed")));
+      request.send(file);
+    });
+  }
+  async function ownBring(files) {
+    if (!files.length || !CAN.change || !state?.collection) return;
+    if (mode !== "data") setMode("data");
+    const problems = [];
+    let token = "";
+    for (const file of files) {
+      // A file over the limit is not sent at all (the app would refuse it before reading it).
+      if (state.upload_limit && file.size > state.upload_limit) {
+        problems.push(t("own_too_large", { file: file.name, most: (state.upload_limit / 1024 ** 3).toFixed(1).replace(/\.0$/, "") }));
+        continue;
+      }
+      try { token = (await ownSend(file, token)).token || token; }
+      catch (error) { problems.push(error.message); }
+    }
+    if (!token) { stripMessage(problems.join(" ") || t("failed"), "busy"); return; }
+    let waiting = { sources: [], problems: [] };
+    try { waiting = await ask("/incoming", { token }); } catch (error) { problems.push(error.message); }
+    problems.push(...(waiting.problems || []));
+    if (problems.length) stripMessage(problems.join(" "), "busy");
+    else if (!jobActive) $("strip").hidden = true;
+    if (!waiting.sources?.length) { send("/incoming/cancel", { token }).catch(() => {}); return; }
+    ownQueue.push(...waiting.sources.map(one => ({ token, ...one })));
+    ownCount = ownQueue.length + (ownCard ? 1 : 0);
+    if (!ownCard && !ownSaving) ownNext();
+    else if (ownCard) renderSheet();
+  }
+  // The next source's card, or nothing more.
+  async function ownNext() {
+    const next = ownQueue.shift();
+    if (!next) { ownCard = null; ownCount = 0; return; }
+    ownCard = { ...next, look: null, crs: null, error: "", cleared: new Set(), layers: {}, shared: null, n: ownCount - ownQueue.length, m: ownCount };
+    openSheet("own");
+    await ownLook();
+  }
+  async function ownLook() {
+    const card = ownCard;
+    if (!card) return;
+    card.look = null; card.error = ""; renderSheet();
+    try { card.look = await ask("/incoming/look", { token: card.token, main: card.main, ...(card.crs ? { crs: card.crs } : {}) }); }
+    catch (error) { card.error = error.message; }
+    if (ownCard !== card) return;
+    if (card.look) ownPrepare(card);
+    if (sheet?.name === "own") renderSheet();
+  }
+  // What the card starts with: the file's own values and the app's guesses.
+  // A value typed earlier (before the coordinate system was changed) stays.
+  function ownPrepare(card) {
+    for (const layer of card.look.layers) {
+      const before = card.layers[layer.name] || {};
+      card.layers[layer.name] = {
+        ticked: layer.can_add && (before.ticked ?? layer.ticked),
+        kind: before.kind || (layer.match ? "version" : "new"), of: before.of ?? (layer.match ? layer.match.id : ""),
+        version: before.version ?? layer.version, title: before.title ?? layer.title, title_other: before.title_other ?? "",
+        description: before.description ?? layer.description, description_other: before.description_other ?? "",
+        colour_by: before.colour_by ?? (layer.colour_by || ""), choosing: !!before.choosing };
+    }
+    card.shared = card.shared || { owner: "", licence: "", licence_other: "", group: "", group_new: "", public: false };
+  }
+  // Values typed into the card are read back before it is drawn again.
+  function ownCapture() {
+    const card = ownCard; if (!card || !card.look) return;
+    for (const el of $("sheetbody").querySelectorAll("[data-own-field]")) {
+      const [layer, name] = [el.dataset.ownLayer, el.dataset.ownField];
+      const value = el.type === "checkbox" ? el.checked : el.type === "radio" ? (el.checked ? el.value : undefined) : el.value;
+      if (value === undefined) continue;
+      if (layer === undefined) card.shared[name] = name === "public" ? value === "yes" : value;
+      else if (card.layers[layer]) card.layers[layer][name] = value;
+    }
+  }
+  // "guessed": shown beside a value the app guessed, until it is confirmed (OK) or changed.
+  const ownGuessed = (key, guessed) => (!guessed || ownCard?.cleared.has(key) ? "" :
+    `<span class="guessed" data-guess="${esc(key)}">${esc(t("own_guessed"))} <button type="button" class="linklike" data-own-keep="${esc(key)}" title="${esc(t("own_keep_about"))}">${esc(t("own_keep"))}</button></span>`);
+  const ownTermsMissing = shared => !shared.owner.trim() || !(shared.licence === "other" ? shared.licence_other : shared.licence).trim() || /^(unknown|onbekend)$/i.test((shared.licence === "other" ? shared.licence_other : shared.licence).trim());
+  function ownLayerTitle(layer) { const one = ownCard.layers[layer.name]; return (one && one.title) || layer.title || layer.name || ownCard.name; }
+  function renderOwn() {
+    const card = ownCard;
+    if (!card) return closeSheet();
+    const head = `${closeButton()}<h2 id="sheet-title">${esc(t("own_card_title", { file: card.name }))}</h2>${card.m > 1 ? `<p class="soft small" id="own-n">${esc(t("own_card_of", { n: card.n, m: card.m }))}</p>` : ""}`;
+    if (!card.look) {
+      $("sheetbody").innerHTML = head + (card.error ? `<p class="notice warn" id="own-error">${esc(card.error)}</p><div class="acts"><button type="button" data-do="own-cancel">${esc(t("close"))}</button></div>`
+        : `<p class="soft" id="own-reading">${esc(t("own_reading", { file: card.name }))}</p>`);
+      return;
+    }
+    const look = card.look, layers = look.layers;
+    const addable = layers.filter(layer => layer.can_add);
+    // 1. What's in the file.
+    const asked = layers.find(layer => layer.crs_asked);
+    const crsNow = card.crs || "EPSG:28992";
+    let part = `<h3>${esc(t("own_h_file"))}</h3>`;
+    if (layers.length > 1) part += `<div class="ticks" id="own-layers">${layers.map(layer => `<label${layer.can_add ? "" : ` class="soft"`}><input type="checkbox" data-own-tick="${esc(layer.name)}" ${card.layers[layer.name]?.ticked ? "checked" : ""} ${layer.can_add ? "" : "disabled"}><span class="grow"><b>${esc(layer.name || look.main)}</b> · ${esc(t("own_layer_count", { count: fmt(layer.count), shapes: ownShape(layer.shape) }))}${layer.where ? `<br><small>${esc(layer.where)}</small>` : ""}</span></label>`).join("")}</div>`;
+    else part += `<p id="own-count">${esc(t("own_layer_count", { count: fmt(layers[0].count), shapes: ownShape(layers[0].shape) }))}${layers[0].name ? ` <span class="soft">(${esc(layers[0].name)})</span>` : ""}</p>`;
+    if (asked) {
+      const pick = (value, label) => `<label class="radio"><input type="radio" name="own-crs" data-own-crs="${value}" ${crsNow === value || (value === "code" && !["EPSG:28992", "EPSG:4326"].includes(crsNow)) ? "checked" : ""}><span><b>${esc(label)}</b></span></label>`;
+      part += `<div class="notice warn" id="own-crs"><p style="margin-top:0">${esc(t("own_crs_ask"))} ${ownGuessed("crs", !card.crs)}</p>${pick("EPSG:28992", t("own_crs_rd"))}${pick("EPSG:4326", t("own_crs_lonlat"))}${pick("code", t("own_crs_code"))}
+        ${!["EPSG:28992", "EPSG:4326"].includes(crsNow) ? `<input type="text" id="own-crs-code" inputmode="numeric" value="${esc(crsNow.replace("EPSG:", ""))}" placeholder="3035">` : ""}<p class="small" style="margin-bottom:0">${esc(t("own_crs_warn"))}</p></div>`;
+    } else part += `<p class="soft small" id="own-crs-read">${esc(t("own_crs_read", { crs: layers[0].crs || "?" }))}</p>`;
+    if (layers.length === 1 && layers[0].where) part += `<p class="notice ${layers[0].can_add ? "" : "warn"}" id="own-where">${esc(layers[0].where)}</p>`;
+    part += ownPreview(look);
+    if (!addable.length) {
+      $("sheetbody").innerHTML = head + part + `<div class="acts"><button type="button" data-do="own-cancel" id="own-close">${esc(t("close"))}</button></div>`;
+      return;
+    }
+    // 2 to 5, per ticked layer: new or a version, title, description, colour by.
+    const ticked = layers.filter(layer => layer.can_add && card.layers[layer.name]?.ticked);
+    const perLayer = ticked.map(layer => {
+      const one = card.layers[layer.name], key = layer.name, attr = `data-own-layer="${esc(key)}"`;
+      const matchTitle = layer.match ? (layer.match.title?.[lang] || layer.match.id) : "";
+      let kind = `<h3>${esc(t("own_h_kind"))}</h3>`;
+      if (layer.match && !one.choosing) {
+        kind += `<p>${esc(t("own_version_q", { title: matchTitle }))}</p>
+          <label class="radio"><input type="radio" name="own-kind-${esc(key)}" value="version" ${attr} data-own-field="kind" data-own-redraw ${one.kind === "version" ? "checked" : ""}><span><b>${esc(t("own_as_version", { title: matchTitle }))}</b> ${ownGuessed(key + "|kind", one.kind === "version")}</span></label>
+          <label class="radio"><input type="radio" name="own-kind-${esc(key)}" value="new" ${attr} data-own-field="kind" data-own-redraw ${one.kind === "new" ? "checked" : ""}><span><b>${esc(t("own_as_new"))}</b></span></label>`;
+      } else if (one.kind === "version") {
+        kind += `<label class="field"><span>${esc(t("own_existing"))}</span><select ${attr} data-own-field="of" data-own-redraw>${look.existing.map(row => `<option value="${esc(row.id)}" ${row.id === one.of ? "selected" : ""}>${esc(row["title_" + lang] || row.title_en || row.id)}</option>`).join("")}</select></label>
+          <button type="button" class="linklike" data-own-new="${esc(key)}">${esc(t("own_as_new"))}</button>`;
+      } else {
+        kind += `<p><b>${esc(t("own_new_dataset"))}</b>${look.existing.length ? ` · <button type="button" class="linklike" data-own-choose="${esc(key)}">${esc(t("own_choose_existing"))}</button>` : ""}</p>`;
+      }
+      if (one.kind === "version") kind += `<label class="field"><span>${esc(t("own_version"))} ${ownGuessed(key + "|version", !!layer.version && one.version === layer.version)}</span><input type="text" ${attr} data-own-field="version" value="${esc(one.version)}" placeholder="2026"></label><p class="small soft">${esc(t("own_version_about"))}</p>`;
+      const offered = layer.offered || [];
+      return `<div class="ownlayer" data-own-block="${esc(key)}">${ticked.length > 1 ? `<h3 class="ownlayername">${esc(layer.name)}</h3>` : ""}${kind}
+        <label class="field"><span>${esc(t("own_title"))} ${ownGuessed(key + "|title", layer.title_guessed && one.title === layer.title)}</span><input type="text" ${attr} data-own-field="title" value="${esc(one.title)}"></label>
+        <label class="field"><span class="soft">${esc(t("own_title_other"))}</span><input type="text" ${attr} data-own-field="title_other" value="${esc(one.title_other)}" placeholder="${esc(t("own_other_same"))}"></label>
+        <label class="field"><span>${esc(t("own_description"))}</span><textarea rows="3" ${attr} data-own-field="description">${esc(one.description)}</textarea></label>
+        <label class="field"><span class="soft">${esc(t("own_description_other"))}</span><textarea rows="2" ${attr} data-own-field="description_other">${esc(one.description_other)}</textarea></label>
+        ${offered.length ? `<label class="field"><span>${esc(t("own_colour_by"))} ${ownGuessed(key + "|colour", !!layer.colour_by && one.colour_by === layer.colour_by)}</span><select ${attr} data-own-field="colour_by">${offered.map(name => `<option value="${esc(name)}" ${name === one.colour_by ? "selected" : ""}>${esc(name.replace(/_/g, " "))}</option>`).join("")}</select></label>` : ""}</div>`;
+    }).join("");
+    // 6 to 9: owner, licence, group, public (one for the whole file).
+    const shared = card.shared;
+    const licences = look.licences || [];
+    const licenceSelect = `<select data-own-field="licence" data-own-redraw id="own-licence"><option value="" ${!shared.licence ? "selected" : ""}>–</option>${licences.map(one => `<option value="${esc(one)}" ${shared.licence === one ? "selected" : ""}>${esc(one)}</option>`).join("")}<option value="other" ${shared.licence === "other" ? "selected" : ""}>${esc(t("own_licence_other"))}</option></select>`;
+    const groupOptions = [["", t("group_other")], ...groupsShown().map(one => [one.id, groupWord(one.id)])];
+    const groupSelect = `<select data-own-field="group" data-own-redraw id="own-group">${groupOptions.map(([id, word]) => `<option value="${esc(id)}" ${shared.group === id ? "selected" : ""}>${esc(word)}</option>`).join("")}<option value="new" ${shared.group === "new" ? "selected" : ""}>${esc(t("own_group_new"))}</option></select>`;
+    const sharedPart = `<div class="ownshared">
+      <label class="field"><span>${esc(t("own_owner"))}</span><input type="text" data-own-field="owner" id="own-owner" value="${esc(shared.owner)}"></label>
+      <label class="field"><span>${esc(t("own_licence"))}</span>${licenceSelect}</label>
+      ${shared.licence === "other" ? `<label class="field"><span class="soft">${esc(t("own_licence_typed"))}</span><input type="text" data-own-field="licence_other" id="own-licence-other" value="${esc(shared.licence_other)}"></label>` : ""}
+      <p class="notice warn small" id="own-terms" ${ownTermsMissing(shared) ? "" : "hidden"}>${esc(t("own_missing_terms"))}</p>
+      <label class="field"><span>${esc(t("own_group"))}</span>${groupSelect}</label>
+      ${shared.group === "new" ? `<label class="field"><span class="soft">${esc(t("own_group_typed"))}</span><input type="text" data-own-field="group_new" id="own-group-new" value="${esc(shared.group_new)}"></label>` : ""}
+      <div class="field" role="radiogroup" aria-labelledby="own-public-label"><span id="own-public-label">${esc(t("own_public"))}</span>
+        <label class="radio inline"><input type="radio" name="own-public" value="no" data-own-field="public" ${shared.public ? "" : "checked"}><span>${esc(t("own_no"))}</span></label>
+        <label class="radio inline"><input type="radio" name="own-public" value="yes" data-own-field="public" ${shared.public ? "checked" : ""}><span>${esc(t("own_yes"))}</span></label></div>
+      <p class="small soft">${esc(t("own_public_about"))}</p></div>`;
+    $("sheetbody").innerHTML = head + part + perLayer + sharedPart + `<p class="small" id="own-copy-note">${esc(look.copy_note)}</p><p class="small badtext" id="own-err"></p>
+      <div class="acts"><button type="button" class="main" data-do="own-save" id="own-save">${esc(t("own_save"))}</button><button type="button" data-do="own-cancel" id="own-cancel">${esc(t("own_cancel"))}</button></div>`;
+  }
+  // The small preview map: the file's shapes and the collection's area, drawn as a picture.
+  function ownPreview(look) {
+    const shapes = look.layers.filter(layer => !ownCard.layers[layer.name] || ownCard.layers[layer.name].ticked || look.layers.length === 1).flatMap(layer => layer.preview || []);
+    const area = look.area_shapes || {};
+    const all = [...shapes, area.whole, area.core].filter(Boolean);
+    if (!all.length) return "";
+    const points = [];
+    const walk = coords => (typeof coords[0] === "number" ? points.push(coords) : coords.forEach(walk));
+    for (const one of all) walk(one.coordinates);
+    if (!points.length) return "";
+    const lat = points.reduce((sum, one) => sum + one[1], 0) / points.length, k = Math.cos(lat * Math.PI / 180);
+    // Many points: the extent is found by walking them, not by spreading them into Math.min.
+    let [x0, x1, y0, y1] = [Infinity, -Infinity, Infinity, -Infinity];
+    for (const one of points) { const x = one[0] * k, y = -one[1]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    const w = 320, h = 200, scale = Math.min((w - 12) / Math.max(x1 - x0, 1e-9), (h - 12) / Math.max(y1 - y0, 1e-9));
+    const at = one => `${((one[0] * k - x0) * scale + (w - (x1 - x0) * scale) / 2).toFixed(1)},${((-one[1] - y0) * scale + (h - (y1 - y0) * scale) / 2).toFixed(1)}`;
+    const ring = coords => "M" + coords.map(at).join("L") + "Z";
+    const line = coords => "M" + coords.map(at).join("L");
+    const path = geometry => {
+      const c = geometry.coordinates;
+      switch (geometry.type) {
+        case "Polygon": return c.map(ring).join("");
+        case "MultiPolygon": return c.flatMap(poly => poly.map(ring)).join("");
+        case "LineString": return line(c);
+        case "MultiLineString": return c.map(line).join("");
+        case "Point": { const [x, y] = at(c).split(","); return `M${x - 1.6},${y}a1.6,1.6 0 1,0 3.2,0a1.6,1.6 0 1,0 -3.2,0`; }
+        case "MultiPoint": return c.map(one => { const [x, y] = at(one).split(","); return `M${x - 1.6},${y}a1.6,1.6 0 1,0 3.2,0a1.6,1.6 0 1,0 -3.2,0`; }).join("");
+        default: return "";
+      }
+    };
+    const kind = geometry => (/Polygon/.test(geometry.type) ? "a" : /Line/.test(geometry.type) ? "l" : "p");
+    return `<svg class="ownpreview" id="own-preview" viewBox="0 0 ${w} ${h}" role="img" aria-label="${esc(t("own_h_file"))}">
+      ${area.whole ? `<path class="whole" d="${path(area.whole)}"/>` : ""}
+      ${shapes.map(geometry => `<path class="s${kind(geometry)}" d="${path(geometry)}"/>`).join("")}
+      ${area.core ? `<path class="core" d="${path(area.core)}"/>` : ""}</svg>`;
+  }
+  async function ownSave() {
+    const card = ownCard; if (!card || !card.look) return;
+    ownCapture();
+    const chosen = card.look.layers.filter(layer => layer.can_add && card.layers[layer.name]?.ticked);
+    if (!chosen.length) { $("own-err").textContent = t("own_tick_one"); return; }
+    const shared = card.shared;
+    const choices = chosen.map(layer => {
+      const one = card.layers[layer.name];
+      return { layer: layer.name, title: one.title, title_other: one.title_other, description: one.description, description_other: one.description_other,
+               colour_by: one.colour_by === (layer.colour_by || "") ? "" : one.colour_by,
+               version_of: one.kind === "version" ? one.of : "", version: one.kind === "version" ? one.version : "" };
+    });
+    const values = { token: card.token, main: card.main, crs: card.look.layers.some(layer => layer.crs_asked) ? (card.crs || "EPSG:28992") : "",
+                     choices, owner: shared.owner, licence: shared.licence === "other" ? shared.licence_other : shared.licence,
+                     group: shared.group === "new" ? shared.group_new : shared.group, public: shared.public, original: card.name };
+    ownSaving = { kind: "add", title: chosen.length === 1 ? (card.layers[chosen[0].name].title || chosen[0].title) : card.name };
+    card.saving = true;
+    ownSaving.token = card.token; ownSaving.main = card.main;
+    try { await startAction("/incoming/save", values); }
+    catch (error) { card.saving = false; ownSaving = null; $("own-err").textContent = error.message; return; }
+    closeSheet();
+    ownCard = null;
+  }
+  // Cancel: the source leaves the waiting folder (no trace), then the next card.
+  function ownCancel(card) {
+    if (!card || card.saving) return;
+    send("/incoming/cancel", { token: card.token, main: card.main }).catch(() => {});
+    if (ownCard === card) ownCard = null;
+    setTimeout(ownNext, 0);
+  }
+  // After "harvest add" or "harvest remove" ended: open what was added, then the next card.
+  async function ownAfter(told) {
+    const result = told.result || {}, was = ownSaving;
+    ownSaving = null;
+    // A Save that failed: its file leaves the waiting folder (no trace).
+    if (told.action === "harvest_add" && result.failed && was?.token) send("/incoming/cancel", { token: was.token, main: was.main }).catch(() => {});
+    if (told.action === "harvest_add" && !result.failed && result.added?.length) {
+      for (const id of result.added) if (rowOf(id)) shown.add(id);
+      setView("map");
+      await openDataset(result.added[0]);
+      if (mapReady) drawDatasets();
+      stripMessage(t("own_added", { title: title(rowOf(result.added[0]) || { id: result.added[0], title_en: was?.title }) }), "");
+    }
+    if (told.action === "harvest_remove" && !result.failed) stripMessage(t("own_removed", { title: was?.title || "" }), "");
+    if (ownQueue.length && !ownCard) ownNext();
+  }
+  // Details: the card's values of a dataset you added, changed later.
+  async function openOwnDetails(id) {
+    const row = rowOf(id); if (!row) return;
+    openSheet("ownDetails", { id, said: "" });
+    if (!details[id] || details[id].language !== lang) await loadDetail(id);
+    if (sheet?.name === "ownDetails") renderSheet();
+  }
+  function renderOwnDetails() {
+    const row = rowOf(sheet.id), d = details[sheet.id];
+    if (!row) return closeSheet();
+    const head = `${closeButton()}<h2 id="sheet-title">${esc(t("own_details_title", { title: title(row) }))}</h2>`;
+    if (!d) { $("sheetbody").innerHTML = head + `<p class="soft">${esc(t("loading"))}</p>`; return; }
+    // The other language: the page speaks English or Dutch, and the card names the other one.
+    const other = lang === "en" ? "nl" : "en";
+    const p = profileOf(row.id), offered = p && !p.failed ? [...(p.colour_columns || []), ...(p.number_columns || [])] : [];
+    const licences = ["CC0 1.0", "CC BY 4.0", "CC BY-SA 4.0", "ODbL", "All rights reserved", "Unknown"];
+    const typedLicence = d.licence && !licences.includes(d.licence);
+    const field = (name, label, value, area) => `<label class="field"><span>${esc(label)}</span>${area ? `<textarea rows="3" data-detail="${name}">${esc(value || "")}</textarea>` : `<input type="text" data-detail="${name}" value="${esc(value || "")}">`}</label>`;
+    $("sheetbody").innerHTML = head + field("title_" + lang, t("own_title"), d["title_" + lang]) + field("title_" + other, t("own_title_other"), d["title_" + other])
+      + field("description_" + lang, t("own_description"), d["description_" + lang], true) + field("description_" + other, t("own_description_other"), d["description_" + other], true)
+      + (offered.length ? `<label class="field"><span>${esc(t("own_colour_by"))}</span><select data-detail="colour_by"><option value="" ${!d.colour_by ? "selected" : ""}>${esc(p.guess ? `${p.guess.replace(/_/g, " ")} (${t("own_guessed")})` : t("own_colour_one"))}</option>${offered.map(name => `<option value="${esc(name)}" ${name === d.colour_by ? "selected" : ""}>${esc(name.replace(/_/g, " "))}</option>`).join("")}</select></label>` : "")
+      + field("owner", t("own_owner"), d.owner)
+      + `<label class="field"><span>${esc(t("own_licence"))}</span><select data-detail="licence_pick" data-own-redraw-details><option value="" ${!d.licence ? "selected" : ""}>–</option>${licences.map(one => `<option value="${esc(one)}" ${d.licence === one ? "selected" : ""}>${esc(one)}</option>`).join("")}<option value="other" ${typedLicence ? "selected" : ""}>${esc(t("own_licence_other"))}</option></select></label>
+         <label class="field" id="detail-licence-other" ${typedLicence ? "" : "hidden"}><span class="soft">${esc(t("own_licence_typed"))}</span><input type="text" data-detail="licence_other" value="${esc(typedLicence ? d.licence : "")}"></label>`
+      + `<label class="field"><span>${esc(t("own_group"))}</span><input type="text" data-detail="group" list="own-group-list" value="${esc(d.group || "")}"><datalist id="own-group-list">${groupsShown().map(one => `<option value="${esc(one.id)}">${esc(groupWord(one.id))}</option>`).join("")}</datalist></label>`
+      + `<div class="field"><span>${esc(t("own_public"))}</span><label class="radio inline"><input type="radio" name="detail-public" value="no" data-detail="public" ${d.public ? "" : "checked"}><span>${esc(t("own_no"))}</span></label><label class="radio inline"><input type="radio" name="detail-public" value="yes" data-detail="public" ${d.public ? "checked" : ""}><span>${esc(t("own_yes"))}</span></label></div>
+         <p class="small soft">${esc(t("own_public_about"))}</p>
+         <p class="small" id="details-said" aria-live="polite">${esc(sheet.said || "")}</p>
+         <div class="acts"><button type="button" class="main" data-do="own-details-save" id="details-save">${esc(t("own_save"))}</button><button type="button" data-do="sheet-close">${esc(t("close"))}</button></div>`;
+  }
+  async function ownDetailsSave() {
+    const id = sheet.id, values = {};
+    for (const el of $("sheetbody").querySelectorAll("[data-detail]")) {
+      if (el.type === "radio") { if (el.checked) values.public = el.value === "yes"; continue; }
+      values[el.dataset.detail] = el.value;
+    }
+    values.licence = values.licence_pick === "other" ? values.licence_other : values.licence_pick;
+    delete values.licence_pick; delete values.licence_other;
+    try {
+      const told = await send("/own/details", { id, values });
+      sheet.said = told.changed.length ? t("own_details_saved", { columns: told.changed.join(", ") }) : t("own_details_nothing");
+      if (told.changed.length) { lastStamp = null; await reload(false); }
+    } catch (error) { sheet.said = error.message; }
+    if (sheet?.name === "ownDetails") renderSheet();
+  }
+  // Remove: asked once, then "harvest remove <id>".
+  function renderOwnRemove() {
+    const row = rowOf(sheet.id); if (!row) return closeSheet();
+    $("sheetbody").innerHTML = `${closeButton()}<h2 id="sheet-title">${esc(t("own_remove"))}</h2><p id="own-remove-q">${esc(t("own_remove_q", { title: title(row) }))}</p><p class="small badtext" id="remove-err"></p>
+      <div class="acts"><button type="button" class="main" data-do="own-remove-yes" id="own-remove-yes">${esc(t("own_remove"))}</button><button type="button" data-do="sheet-close">${esc(t("cancel"))}</button></div>`;
+  }
+  async function ownRemove() {
+    const row = rowOf(sheet.id); if (!row) return;
+    ownSaving = { kind: "remove", title: title(row) };
+    try { await startAction("/own/remove", { id: row.id }); }
+    catch (error) { ownSaving = null; $("remove-err").textContent = error.message; return; }
+    closeSheet();
+  }
+  // The datasets of your own that have no owner or licence yet (said again on Export).
+  const ownWithoutTerms = list => (list || rows).filter(row => row.added && row.terms_missing?.length);
+  function ownTermsNote(list) {
+    const missing = ownWithoutTerms(list);
+    return missing.length ? `<p class="notice warn" id="own-terms-warn">${esc(t("own_terms_warn", { count: fmt(missing.length), titles: missing.map(row => title(row)).join(", ") }))}</p>` : "";
+  }
+  // Dropping files: anywhere on the page, while the Data tab is open (the app only).
+  if (!FILES) {
+    const veil = document.createElement("div");
+    veil.id = "dropveil"; veil.hidden = true;
+    veil.innerHTML = `<div class="card"><b id="dropword"></b></div>`;
+    document.body.append(veil);
+    let depth = 0;
+    const hasFiles = event => [...(event.dataTransfer?.types || [])].includes("Files");
+    const canDrop = () => !!state?.collection && CAN.change;
+    window.addEventListener("dragenter", event => {
+      if (!hasFiles(event) || !canDrop()) return;
+      event.preventDefault(); depth += 1;
+      const word = mode === "data" ? "own_drop" : "own_drop_analysis";
+      $("dropword").textContent = t(word);
+      veil.classList.toggle("refuse", mode !== "data"); veil.hidden = false;
+    });
+    window.addEventListener("dragover", event => {
+      if (!hasFiles(event) || !canDrop()) return;
+      event.preventDefault(); event.dataTransfer.dropEffect = mode === "data" ? "copy" : "none";
+    });
+    window.addEventListener("dragleave", event => { if (!hasFiles(event)) return; depth = Math.max(0, depth - 1); if (!depth) veil.hidden = true; });
+    window.addEventListener("drop", event => {
+      if (!hasFiles(event)) return;
+      event.preventDefault(); depth = 0; veil.hidden = true;
+      if (!canDrop() || mode !== "data") return;     // on the Analysis tab the overlay only says where to go
+      ownBring([...event.dataTransfer.files]);
+    });
   }
 
   // ------------------------------------------------- the app on your computer
@@ -2158,7 +2558,7 @@
   }
   function renderPublish() {
     const told = sheet.told;
-    $("sheetbody").innerHTML = `${closeButton()}<h2 id="sheet-title">${esc(t("menu_publish"))}</h2><p class="soft">${esc(t("publish_intro"))}</p>
+    $("sheetbody").innerHTML = `${closeButton()}<h2 id="sheet-title">${esc(t("menu_publish"))}</h2><p class="soft">${esc(t("publish_intro"))}</p>${told && !told.problem ? ownTermsNote(rows.filter(row => told.listed.some(one => one.id === row.id))) : ""}
       ${!told ? `<p class="soft">${esc(t("loading"))}</p>` : told.problem ? `<p class="notice warn" id="publish-problem">${esc(told.problem)}</p>`
         : `<h3>${esc(t("publish_list", { file: told.file }))}</h3><ul id="publish-list">${told.listed.map(one => `<li>${esc(one.title)}</li>`).join("")}</ul>
            <h3><label for="publish-folder">${esc(t("publish_folder"))}</label></h3><input type="text" id="publish-folder" autocomplete="off" value="${esc(sheet.folder || "")}" placeholder="${esc(t("publish_folder_hint"))}">
@@ -2343,6 +2743,11 @@
         await reload(told.action === "area_set");
         if (told.action === "check" && !failed) $("stripmsg").textContent = summary(told);
         jobActive = false;
+        if (told.action === "harvest_add" || told.action === "harvest_remove") {
+          if (told.action === "harvest_remove" && !failed && (told.result?.removed || []).includes(sel)) sel = null;
+          await ownAfter(told);
+          if (failed) { $("stripmsg").textContent = summary(told); $("strip").className = "card busy"; }
+        }
       }
     }, 700);
   }
@@ -2355,6 +2760,8 @@
     if (told.action === "share") return result.failed ? t("failed") : t("shared", { file: result.file || "", count: fmt((result.datasets || []).length) });
     if (told.action === "publish") return result.failed ? t("failed") : t("published_done", { folder: result.folder || "", count: fmt((result.datasets || []).length) });
     if (told.action === "habitat") return result.failed ? t("failed") : result.said || t("done");
+    if (told.action === "harvest_add") return result.failed ? (jobLines.filter(line => line.trim() && !line.startsWith("@@")).slice(-1)[0] || t("failed")) : t("own_added", { title: ownSaving?.title || (result.added || []).join(", ") });
+    if (told.action === "harvest_remove") return result.failed ? (jobLines.filter(line => line.trim() && !line.startsWith("@@")).slice(-1)[0] || t("failed")) : t("own_removed", { title: ownSaving?.title || (result.removed || []).join(", ") });
     if (told.action === "fetch_new") {
       const done = (result.done || []).length + (result.skipped || []).length, failedList = result.failed || [];
       if (result.stopped) return t("stopped_summary", { done: fmt(done), left: fmt((result.not_done || []).length) });
@@ -2419,6 +2826,7 @@
       if (state.collection) {
         const catalogue = await ask("/catalogue");
         rows = catalogue.rows; hasArea = catalogue.has_area;
+        groupList = Array.isArray(catalogue.group_list) ? catalogue.group_list : null;
       }
     } catch (error) { stripMessage(error.message, "busy"); return; }
     await loadMadeBy();
@@ -2802,10 +3210,17 @@
       if (d.madeFrom) { await openDataset(d.madeFrom); setView("map"); return; }
       // Overview's compare: show one of the two profiles on the map (it becomes the chosen one everywhere).
       if (d.showProfile) { setView("map"); await chooseProfile(d.showProfile); return; }
+      // Bring your own data (0.18.0): the review card's own controls.
+      if (d.ownTick !== undefined) { ownCapture(); if (ownCard?.layers[d.ownTick]) ownCard.layers[d.ownTick].ticked = el.checked; renderSheet(); return; }
+      if (d.ownKeep) { ownCapture(); ownCard?.cleared.add(d.ownKeep); renderSheet(); return; }
+      if (d.ownChoose !== undefined) { ownCapture(); const one = ownCard?.layers[d.ownChoose]; if (one) { one.kind = "version"; one.choosing = true; one.of = one.of || ownCard.look.existing[0]?.id || ""; } renderSheet(); return; }
+      if (d.ownNew !== undefined) { ownCapture(); const one = ownCard?.layers[d.ownNew]; if (one) { one.kind = "new"; one.choosing = false; } renderSheet(); return; }
+      if (d.ownField !== undefined || d.ownCrs !== undefined || d.detail !== undefined) return;     // a control: handled when its value changes
       // "Needs attention": each line has its one fix.
       if (d.fix) {
         closeMenus();
         if (d.fix === "fill") { await openAccounts(); return; }
+        if (d.fix === "details") { await openDataset(d.fixId); await openOwnDetails(d.fixId); return; }
         await startAction("/run", { action: "update", id: d.fixId }); return;
       }
       // The analysis card: open one group of settings (and close the one that was open), put a setting back.
@@ -2890,6 +3305,13 @@
           catch (error) { if ($("an-save-err")) $("an-save-err").textContent = error.message; } break; }
         case "an-reset": await analysisSend("/reset", {}); break;
         case "share-now": await shareNow(); break;
+        case "own-add": closeMenus(); ownPick(); break;
+        case "own-save": await ownSave(); break;
+        case "own-cancel": closeSheet(); break;
+        case "own-details": await openOwnDetails(sel); break;
+        case "own-details-save": await ownDetailsSave(); break;
+        case "own-remove": openSheet("ownRemove", { id: sel }); break;
+        case "own-remove-yes": await ownRemove(); break;
         case "b-stop": await send("/stop"); $("stripmsg").textContent = t("stopping"); break;
         case "b-close": $("strip").hidden = true; jobLines = []; break;
         case "b-details": showLog = !showLog; $("log").hidden = !showLog; $("log").textContent = jobLines.join("\n"); el.textContent = showLog ? t("hide_details") : t("details"); break;
@@ -2899,6 +3321,16 @@
   // A control was changed: a setting of the analysis, the map's look, a column of the table.
   document.addEventListener("change", event => {
     const el = event.target, d = el.dataset || {};
+    // The review card (0.18.0): a choice that changes what the card shows draws it again.
+    if (d.ownCrs !== undefined && ownCard) {
+      ownCapture();
+      if (d.ownCrs === "code") { ownCard.crs = ownCard.crs && !["EPSG:28992", "EPSG:4326"].includes(ownCard.crs) ? ownCard.crs : "EPSG:3035"; }
+      else ownCard.crs = d.ownCrs;
+      ownCard.cleared.add("crs"); ownLook(); return;
+    }
+    if (el.id === "own-crs-code" && ownCard) { const code = el.value.trim().replace(/^EPSG:/i, ""); if (/^\d{4,6}$/.test(code)) { ownCapture(); ownCard.crs = "EPSG:" + code; ownLook(); } return; }
+    if (d.ownRedraw !== undefined && ownCard) { ownCapture(); if (d.ownField === "kind" || d.ownField === "of") ownCard.cleared.add(d.ownLayer + "|kind"); renderSheet(); return; }
+    if (d.ownRedrawDetails !== undefined) { $("detail-licence-other").hidden = el.value !== "other"; return; }
     if (el.id === "an-profile") chooseProfile(el.value);
     else if (d.anSetting) changeSetting(el);
     else if (d.compare) { compare[d.compare] = el.value; renderHero(); }
@@ -2920,6 +3352,12 @@
   let notesTimer = null;
   document.addEventListener("input", event => {
     const el = event.target;
+    // The review card (0.18.0): changing a guessed value confirms it; the warning about owner and licence follows the typing.
+    if (el.dataset?.ownField && ownCard) {
+      const key = el.dataset.ownLayer !== undefined ? `${el.dataset.ownLayer}|${{ colour_by: "colour" }[el.dataset.ownField] || el.dataset.ownField}` : el.dataset.ownField;
+      if (!ownCard.cleared.has(key)) { ownCard.cleared.add(key); const chip = $("sheetbody").querySelector(`[data-guess="${CSS.escape(key)}"]`); if (chip) chip.remove(); }
+      if (["owner", "licence", "licence_other"].includes(el.dataset.ownField)) { ownCapture(); const note = $("own-terms"); if (note) note.hidden = !ownTermsMissing(ownCard.shared); }
+    }
     if (el.id === "q") findEverything();
     if (el.id === "placeq") findPlaces(el.value);
     if (el.id === "glossary-search") { const wanted = el.value.toLowerCase(); for (const row of $("glossary").children) row.hidden = !row.dataset.text.includes(wanted); }
