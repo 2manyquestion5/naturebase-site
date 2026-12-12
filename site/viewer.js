@@ -235,8 +235,17 @@
   const profileFor = id => (id === ana ? profile : (anProfiles[id] || rowOf(id)?.default_profile || "general"));
   function syncProfile() { if (ana) profile = anProfiles[ana] || rowOf(ana)?.default_profile || "general"; }
   let openGroup = null;      // the group of settings that is open on the analysis card (one at a time)
+  // The surroundings switch (0.21.0): an analysis is computed on the study
+  // area with its buffer, and the map shows Assen only. Switched on, the
+  // pieces outside Assen are drawn too, as layers of their own, in the same
+  // style. It starts off for every analysis that is opened. partsOff: the
+  // layers of an analysis that has several (overlap: places, corridors,
+  // barriers) switched off on its card.
+  let showAround = false;
+  const partsOff = new Set();
+  function freshAnalysisMap() { showAround = false; partsOff.clear(); }
   // What a question about a dataset carries: for an analysis also the profile.
-  const about = id => (rowOf(id)?.analysis && !FILES ? { id, profile: profileFor(id) } : { id });
+  const about = id => (rowOf(id)?.analysis && !FILES ? { id, profile: profileFor(id), ...(showAround ? { around: 1 } : {}) } : { id });
   // The groups of the Data list come from the collection (groups.csv,
   // 0.18.0): their order and their words. Without the file, or with data
   // published before 0.18.0, the page's own order and words (GROUP_ORDER).
@@ -738,8 +747,9 @@
   const hasResult = row => (FILES ? row.tables.length > 0 : (row.profiles_with_result || []).includes(profileFor(row.id)));
   const num = (value, places = 1) => (value === null || value === undefined ? "–" : Number(value).toLocaleString(lang === "nl" ? "nl-NL" : "en-GB", { maximumFractionDigits: places }));
   // Analyses that are planned but not built yet: named, so the plan shows; they cannot be chosen.
-  // Core areas (0.19.0) was "roles"; connections came in 0.20.0; the GES map comes next.
-  const PLANNED = [["ges_map", "next"]];
+  // Core areas (0.19.0) was "roles"; connections came in 0.20.0; overlap
+  // across profiles (0.21.0) is step one of the GES map; GES zones come next.
+  const PLANNED = [["ges_zones", "next"]];
   const anLocked = () => !CAN.change || !!details[ana]?.locked;
   // A count in the analysis's own words ("4 areas"): the card says how.
   const countText = (d, count) => ((Number(count) === 1 && d?.count_label_one) || d?.count_label || "{count}").replaceAll("{count}", fmt(count));
@@ -774,7 +784,8 @@
       const option = one => `<option value="${esc(one.id)}" ${one.id === d.profile ? "selected" : ""} ${one.disabled ? 'class="off"' : ""}>${esc(one.title)}${one.disabled ? ` (${esc(one.disabled_note)})` : one.has_result ? "" : ` (${esc(t("an_profile_no_result"))})`}</option>`;
       const list = d.profiles || [];
       const options = list.some(one => one.group) ? [...new Set(list.map(one => one.group))].map(group => { const these = list.filter(one => one.group === group); return `<optgroup label="${esc(these[0].group_title || group)}">${these.map(option).join("")}</optgroup>`; }).join("") : list.map(option).join("");
-      const picker = locked || d.needs_files ? "" : `<label class="profilerow"><span class="soft small">${esc(t("an_profile"))}</span><select id="an-profile" aria-label="${esc(t("an_profile"))}">${options}</select></label>`;
+      // Overlap (0.21.0) counts all profiles at once: no picker.
+      const picker = locked || d.needs_files || !list.length ? "" : `<label class="profilerow"><span class="soft small">${esc(t("an_profile"))}</span><select id="an-profile" aria-label="${esc(t("an_profile"))}">${options}</select></label>`;
       // Lines under the result: values without a source, and what the result can't hold.
       const lines = [...(run?.lines || []), ...(d.lines || [])];
       const linesBlock = lines.length ? `<div class="an-lines" id="an-lines">${lines.map(line => `<p class="small soft">${esc(line)}</p>`).join("")}</div>` : "";
@@ -792,16 +803,23 @@
         ${picker}
         ${d.stale && !locked ? `<div class="notice warn" id="an-stale">${esc(t("an_stale"))}</div>` : ""}
         <div class="part"><span class="label">${esc(area ? t("an_result_inside", { area }) : t("an_h_result"))}</span>${result}</div>
+        ${mapSwitches(d)}
         ${linesBlock}
         ${run ? `<p class="soft small" id="an-made" title="${esc(made)}">${esc(t("an_ran", { date: shortDay(run.run_at) }))}</p>` : ""}
         ${d.problem && !locked ? `<p class="badtext small" id="an-problem">${esc(d.problem)}</p>` : ""}
-        <div class="acts">${locked ? "" : `<button type="button" class="main" data-do="an-run" ${d.problem ? "disabled" : ""}>${esc(run ? t("an_run_again") : t("an_run"))}</button>`}<button type="button" data-do="an-settings" aria-pressed="${view === "settings"}">${esc(t("an_settings"))}</button><button type="button" data-do="open-limits">${esc(t("an_cant_tell"))}</button>${download}</div>`;
+        <div class="acts">${locked ? "" : `<button type="button" class="main" data-do="an-run" ${d.problem ? "disabled" : ""}>${esc(d.run_label || (run ? t("an_run_again") : t("an_run")))}</button>`}<button type="button" data-do="an-settings" aria-pressed="${view === "settings"}">${esc(t("an_settings"))}</button><button type="button" data-do="open-limits">${esc(t("an_cant_tell"))}</button>${download}</div>`;
     }
     return `<div class="opened an" data-opened="${esc(row.id)}">
-      <div class="title"><h2 id="an-title">${esc(title(row))}</h2><span class="grow"></span><i class="dot ${hasResult(row) ? "harvested" : "will_harvest"}"></i></div>
+      <div class="title"><h2 id="an-title">${esc(title(row))}</h2>${d?.step ? `<span class="tag" id="an-step">${esc(d.step)}</span>` : ""}<span class="grow"></span><i class="dot ${hasResult(row) ? "harvested" : "will_harvest"}"></i></div>
       <div class="inner">${body}</div></div>`;
   }
 
+  // The map's switches on the small card (0.21.0): the surroundings, for
+  // every analysis; and an analysis's own layers when it has several.
+  function mapSwitches(d) {
+    const one = (attrs, on, label) => `<label class="an-switch"><input type="checkbox" role="switch" ${attrs} ${on ? "checked" : ""}><span>${esc(label)}</span></label>`;
+    return `<div class="an-switches" id="an-switches">${one('data-do="an-around" id="an-around"', showAround, t("an_surroundings"))}${(d.parts || []).map(part => one(`data-do="an-part" data-part="${esc(part.id)}"`, !partsOff.has(part.id), part.label)).join("")}</div>`;
+  }
   // Settings: a large card over the blurred map. Made from, the settings
   // in groups named as questions (one open at a time), Save as and Reset.
   function renderAnalysisSettings() {
@@ -899,7 +917,8 @@
   let compare = { a: null, b: null };
   function renderAnalysisOverview() {
     const hero = $("hero"), row = rowOf(ana), d = details[ana];
-    const head = `<div class="herohead"><h1>${esc(row ? title(row) : "")}</h1><span class="soft" id="an-ov-sub">${esc(d?.analysis ? t("an_ov_sub", { profile: d.profile_title || d.profile, area: areaWord() }) : "")}</span></div>`;
+    // An analysis may name its own subtitle (overlap, 0.21.0: all profiles, Assen or the whole area).
+    const head = `<div class="herohead"><h1>${esc(row ? title(row) : "")}</h1><span class="soft" id="an-ov-sub">${esc(d?.analysis ? (d.overview_sub || t("an_ov_sub", { profile: d.profile_title || d.profile, area: areaWord() })) : "")}</span></div>`;
     if (!d?.analysis) { hero.innerHTML = head + `<div class="herobody"><p class="empty">${esc(d?.audit_problem || t("loading"))}</p></div>`; return; }
     const run = d.run, tiles = [];
     tiles.push(tile({ title: t("an_h_result"), kindof: t("an_ov_classes"), sub: run ? t("an_ran", { date: shortDay(run.run_at) }) : "",
@@ -915,7 +934,7 @@
           <tbody>${lines}<tr class="total"><td>${esc(t("an_total"))}</td><td class="num">${num(sum(before, "amount"), 0)}</td><td class="num">${num(sum(now, "amount"), 0)}</td><td class="num">${fmt(sum(before, "count"))}</td><td class="num">${fmt(sum(now, "count"))}</td></tr></tbody></table>` }, 'data-an-tile="change"'));
     }
     // Two profiles side by side: only in the app (published, there is one profile).
-    if (!anLocked()) {
+    if (!anLocked() && !d.no_compare) {
       const done = (d.profiles || []).filter(one => one.has_result);
       if (done.length >= 2) {
         if (!done.some(one => one.id === compare.a)) compare.a = done.find(one => one.id === d.profile)?.id || done[0].id;
@@ -1079,7 +1098,7 @@
     if (!page && !rowsLoading) loadRows();
     const column = colourColumn(row.id);
     const unitWord = { ha: t("col_area"), km: t("col_length"), count: t("col_count") }[page?.unit || p?.unit || "ha"];
-    const sub = !page || page.problem ? "" : analysis ? t("an_table_sub", { what: countText(details[row.id], page.total), profile: details[row.id]?.profile_title || "" }) : page.inside
+    const sub = !page || page.problem ? "" : analysis ? (details[row.id]?.table_sub ? details[row.id].table_sub.replaceAll("{count}", fmt(page.total)) : t("an_table_sub", { what: countText(details[row.id], page.total), profile: details[row.id]?.profile_title || "" })) : page.inside
       ? t("table_sub", { count: fmt(page.total), area: areaWord() }) + (q.sort && q.sort !== "nb_size" ? "" : " · " + t("table_largest_first"))
       : t("table_sub_all", { count: fmt(page.total) });
     const tools = CAN.sort ? `<div class="tools"><input type="search" class="rows-q" value="${esc(q.search)}" placeholder="${esc(t("rows_search"))}" aria-label="${esc(t("rows_search"))}">
@@ -1755,7 +1774,38 @@
   // opened there is no subject to give way to: all are drawn in full.
   const isFocus = id => id === subject() || (mode === "data" && !sel);
   // What a dataset's paint depends on: when this changes it is drawn again.
-  const paintKey = id => `${colourColumn(id) || ""}|${profileOf(id) ? "p" : ""}`;
+  const paintKey = id => `${colourColumn(id) || ""}|${profileOf(id) ? "p" : ""}|${rowOf(id)?.analysis ? `${showAround ? "around" : ""}|${[...partsOff].join(",")}` : ""}`;
+  // An analysis with several layers (overlap, 0.21.0): the card names them
+  // (parts: id and the column that tells them apart); a layer switched off
+  // is left out of every layer of the map, inside and around.
+  function partFilter(id) {
+    const parts = rowOf(id)?.analysis ? (details[id]?.parts || []) : [];
+    const off = parts.filter(one => partsOff.has(one.id));
+    return off.length ? ["!", ["in", ["get", off[0].column], ["literal", off.map(one => one.value)]]] : null;
+  }
+  // The surroundings of an analysis (0.21.0): the pieces outside Assen
+  // (nb_inside 0) as layers of their own, in exactly the style of the
+  // layers inside: the same colours, no fading, no lighter tone. Kept apart
+  // here so a later build can draw the surroundings another way without
+  // touching the layers of Assen or any analysis.
+  const OUTSIDE = ["==", ["coalesce", ["get", "nb_inside"], 1], 0];
+  function aroundLayers(source, from, dataset, paint, quiet, parted) {
+    const around = kind => ["all", ["==", ["geometry-type"], kind], OUTSIDE, ...(paint.where ? [paint.where] : []), ...(parted ? [parted] : [])];
+    const ids = [`${source}-around-fill`, `${source}-around-line`, `${source}-around-point`];
+    map.addLayer({ id: ids[0], type: "fill", ...from, metadata: dataset, filter: around("Polygon"), paint: { "fill-color": paint.fill, "fill-opacity": paint.solid * quiet } }, "nb-outline");
+    map.addLayer({ id: ids[1], type: "line", ...from, metadata: dataset, filter: paint.plain ? ["all", around("LineString"), paint.plain] : around("LineString"), paint: { "line-color": paint.line, "line-width": 2, "line-opacity": quiet } }, "nb-outline");
+    map.addLayer({ id: ids[2], type: "circle", ...from, metadata: dataset, filter: around("Point"), paint: { "circle-color": paint.line, "circle-radius": paint.ring ? ["case", paint.ring, 5, 4.2] : 4.2, "circle-opacity": quiet, "circle-stroke-color": paint.ring ? ["case", paint.ring, colour("--ink"), colour("--paper")] : colour("--paper"), "circle-stroke-width": paint.ring ? ["case", paint.ring, 2.4, 1] : 1, "circle-stroke-opacity": quiet } }, "nb-outline");
+    for (const one of paint.dashed || []) {
+      const id = `${source}-around-dash-${one.id}`;
+      ids.push(id);
+      map.addLayer({ id, type: "line", ...from, metadata: dataset, filter: ["all", around("LineString"), one.only], layout: { "line-cap": "round" }, paint: { "line-color": paint.line, "line-width": 2.4, "line-opacity": quiet, "line-dasharray": one.dash } }, "nb-outline");
+    }
+    if (paint.outline) {
+      ids.push(`${source}-around-outline`);
+      map.addLayer({ id: `${source}-around-outline`, type: "line", ...from, metadata: dataset, filter: ["all", around("Polygon"), paint.outline], paint: { "line-color": paint.line, "line-width": 1.8, "line-opacity": quiet } }, "nb-outline");
+    }
+    return ids;
+  }
   function drawDatasets() {
     if (!mapReady) return;
     const wanted = onMap();
@@ -1785,7 +1835,8 @@
       if (tiles) map.addSource(source, { type: "vector", url: "pmtiles://" + tiles });
       else map.addSource(source, { type: "geojson", data: EMPTY });
       const paint = paintOf(row), quiet = focus ? 1 : 0.45, dataset = { dataset: id };
-      const inside = kind => ["all", ["==", ["geometry-type"], kind], ...(paint.everywhere ? [] : [INSIDE]), ...(paint.where ? [paint.where] : [])];
+      const parted = partFilter(id);
+      const inside = kind => ["all", ["==", ["geometry-type"], kind], ...(paint.everywhere ? [] : [INSIDE]), ...(paint.where ? [paint.where] : []), ...(parted ? [parted] : [])];
       const layers = [`${source}-fill`, `${source}-edge`, `${source}-line`, `${source}-point`];
       // Under the outline's anchor: the border, the selection and the names stay on top.
       map.addLayer({ id: layers[0], type: "fill", ...from, metadata: dataset, filter: inside("Polygon"), paint: { "fill-color": paint.fill, "fill-opacity": paint.solid * quiet } }, "nb-outline");
@@ -1803,6 +1854,7 @@
         layers.push(`${source}-outline`);
         map.addLayer({ id: `${source}-outline`, type: "line", ...from, metadata: dataset, filter: ["all", inside("Polygon"), paint.outline], paint: { "line-color": paint.line, "line-width": 1.8, "line-opacity": quiet } }, "nb-outline");
       }
+      if (row.analysis && showAround && !paint.everywhere) layers.push(...aroundLayers(source, from, dataset, paint, quiet, parted));
       drawn.set(id, { source, layers, clickable: layers, focus, tiles, paint: paintKey(id) });
     }
     // In the order they are wanted: the subject last, so it lies on top
@@ -3308,9 +3360,9 @@
       if (d.found) { closeMenus(); closeSearch(); if (sheet) closeSheet(); $("q").value = ""; setView(view === "table" ? "table" : "map"); await openDataset(d.found); const card = $("left").querySelector("[data-opened]"); if (card) card.scrollIntoView({ block: "nearest" }); return; }
       if (d.place !== undefined) { const place = places[Number(d.place)]; closeMenus(); closeSearch(); if (place && map) { setView("map"); opening = false; map.flyTo({ center: place.at, zoom: { gemeente: 11, woonplaats: 12.5, wijk: 13.5, buurt: 14.5, weg: 15.5 }[place.kind] || 13 }); } return; }
       if (d.tile) { await openDataset(d.tile); setView("overview"); return; }
-      if (d.analysis) { ana = d.analysis; syncProfile(); rowsPage = null; raisePanel(); setMode("analysis"); return; }
+      if (d.analysis) { if (d.analysis !== ana) freshAnalysisMap(); ana = d.analysis; syncProfile(); rowsPage = null; raisePanel(); setMode("analysis"); return; }
       // Made from: a dataset opens in Data; an analysis (core areas is made from habitat quality) is chosen here.
-      if (d.madeFrom && rowOf(d.madeFrom)?.analysis) { ana = d.madeFrom; syncProfile(); rowsPage = null; setMode("analysis"); setView("map"); return; }
+      if (d.madeFrom && rowOf(d.madeFrom)?.analysis) { if (d.madeFrom !== ana) freshAnalysisMap(); ana = d.madeFrom; syncProfile(); rowsPage = null; setMode("analysis"); setView("map"); return; }
       if (d.madeFrom) { await openDataset(d.madeFrom); setView("map"); return; }
       // Overview's compare: show one of the two profiles on the map (it becomes the chosen one everywhere).
       if (d.showProfile) { setView("map"); await chooseProfile(d.showProfile); return; }
@@ -3402,6 +3454,13 @@
           remember("nb-publish-folder", folder);
           try { await startAction("/publish", { folder }); closeSheet(); } catch (error) { if ($("publish-err")) $("publish-err").textContent = error.message; } break; }
         case "an-run": jobJustRan = false; await startAction("/analysis/run", { id: ana, profile }); break;
+        case "an-around": case "an-part": {
+          if (d.do === "an-around") showAround = !showAround;
+          else if (partsOff.has(d.part)) partsOff.delete(d.part); else partsOff.add(d.part);
+          if (mapReady) { removeDataset(ana); drawDatasets(); }
+          // An analysis whose counts follow the switch (overlap) is asked again: its card and its rows.
+          if (d.do === "an-around" && details[ana]?.uses_around) { rowsPage = null; await loadDetail(ana); if (view === "table") await loadRows(); }
+          renderLeft(); break; }
         case "an-settings": setView(view === "settings" ? "map" : "settings"); renderLeft(); break;
         case "an-settings-close": setView("map"); renderLeft(); break;
         case "an-save": { const name = $("an-save-name").value.trim(); if (!name) { $("an-save-name").focus(); break; }

@@ -244,6 +244,7 @@ button.eye:hover { background: var(--wash-strong); }
 .an-text { display: flex; align-items: baseline; gap: 8px; }
 .an-lines { margin: 6px 0 2px; }
 .an-lines p { margin: 2px 0; }
+.an-switches { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 8px 0 2px; font-size: 13px; }
 option.off { color: var(--soft); }
 .an-kinds { margin: 8px 0; font-size: 12.5px; }
 .an-kinds summary { cursor: pointer; color: var(--soft); }
