@@ -738,8 +738,8 @@
   const hasResult = row => (FILES ? row.tables.length > 0 : (row.profiles_with_result || []).includes(profileFor(row.id)));
   const num = (value, places = 1) => (value === null || value === undefined ? "–" : Number(value).toLocaleString(lang === "nl" ? "nl-NL" : "en-GB", { maximumFractionDigits: places }));
   // Analyses that are planned but not built yet: named, so the plan shows; they cannot be chosen.
-  // Core areas (0.19.0) was "roles"; the network analysis comes next, the GES map after it.
-  const PLANNED = [["connections", "next"], ["ges_map", "later"]];
+  // Core areas (0.19.0) was "roles"; connections came in 0.20.0; the GES map comes next.
+  const PLANNED = [["ges_map", "next"]];
   const anLocked = () => !CAN.change || !!details[ana]?.locked;
   // A count in the analysis's own words ("4 areas"): the card says how.
   const countText = (d, count) => ((Number(count) === 1 && d?.count_label_one) || d?.count_label || "{count}").replaceAll("{count}", fmt(count));
@@ -935,6 +935,13 @@
             <div class="acts"><span class="soft small">${esc(A.title)}</span>${show(A)}<span class="soft small">${esc(B.title)}</span>${show(B)}</div></div>` }, 'data-an-tile="compare"'));
       } else tiles.push(tile({ title: t("an_compare_title"), kindof: t("an_ov_compare"), sub: "", body: `<p class="soft" id="an-compare-none">${esc(t("an_compare_none"))}</p>` }, 'data-an-tile="compare"'));
     }
+    // An analysis's own blocks (connections, 0.20.0): a list of sentences or
+    // a small table each, drawn without knowing the analysis.
+    for (const block of run?.overview || []) {
+      const body = block.table ? `<table class="an-table" data-an-block-table="${esc(block.id)}"><thead><tr>${block.table.head.map((cell, i) => `<th${i ? ' class="num"' : ""}>${esc(cell)}</th>`).join("")}</tr></thead><tbody>${block.table.rows.map(cells => `<tr>${cells.map((cell, i) => `<td${i ? ' class="num"' : ""}>${esc(cell)}</td>`).join("")}</tr>`).join("")}</tbody></table>`
+        : `<ul class="an-list">${(block.lines || []).map(line => `<li class="small">${esc(line)}</li>`).join("")}</ul>`;
+      tiles.push(tile({ title: block.title, kindof: "", sub: block.sub || "", body: `<div id="an-ov-${esc(block.id)}">${body}</div>` }, `data-an-tile="${esc(block.id)}"`));
+    }
     hero.innerHTML = head + `<div class="herobody"><div class="tiles an-ov" id="tiles">${tiles.join("")}</div></div>`;
     document.body.dataset.overview = ana;
   }
@@ -1050,7 +1057,7 @@
   // is one click away under "Columns".
   function startColumns(id, columns) {
     // An analysis: every column, but its reasons only in the page's language.
-    if (rowOf(id)?.analysis) return new Set(columns.filter(name => /^reasons_[a-z]{2}$/.test(name) && name !== "reasons_" + lang));
+    if (rowOf(id)?.analysis) return new Set(columns.filter(name => /^(reasons|words)_[a-z]{2}$/.test(name) && !name.endsWith("_" + lang)));
     const p = profileOf(id) || {};
     const wanted = [columns[0], "nb_size", p.holders?.column, p.dates?.column, "feature_id"].filter(name => name && columns.includes(name));
     const first = [...new Set(wanted)];
@@ -1098,7 +1105,14 @@
       }).join("");
       const cell = (name, value, first) => {
         // An analysis's class: its colour and its name, as the run calls it.
-        if (style && name === style.column) { const one = classOf(row.id, String(value)); return `<td class="first"><i class="sw" style="background:${one ? `var(${esc(one.colour)})` : colour("--c-other")}"></i>${esc(one ? one.name : String(value ?? ""))}</td>`; }
+        if (style && name === style.column) {
+          // A state that is no class of the result (connections: a place, a bottleneck) takes its group's colour and word.
+          const one = classOf(row.id, String(value)), group = (style.groups || []).find(g => (g.values || []).includes(String(value)));
+          const fill = one ? `var(${esc(one.colour)})` : group?.colour ? `var(${esc(group.colour)})` : colour("--c-other");
+          return `<td class="first"><i class="sw" style="background:${fill}"></i>${esc(one ? one.name : group ? t((style.words || "") + value) : String(value ?? ""))}</td>`;
+        }
+        // A word an analysis keeps as a code (connections' "where" and "item"): said in the page's language.
+        if (analysis && typeof value === "string" && (WORDS[lang]?.["an_value_" + name + "_" + value] ?? WORDS.en["an_value_" + name + "_" + value])) return `<td>${esc(t("an_value_" + name + "_" + value))}</td>`;
         if (name === "nb_size") return `<td class="num size"><b>${esc(fmtExact(Number(value)))}</b> ${esc(page.unit === "count" ? "" : page.unit)}</td>`;
         if (first && column === name) { const words = valueWords(row.id, name, value === null || value === undefined || value === "" ? EMPTY_VALUE : String(value)); const fill = valueColour(row.id, name, value === null || value === undefined || value === "" ? EMPTY_VALUE : String(value));
           return `<td class="first"><i class="sw" style="background:${fill}${isPale(fill) ? `;box-shadow:inset 0 0 0 1px ${edgeOf(fill)}` : ""}"></i>${esc(words.own)}<span class="tr">${esc(words.tr)}</span></td>`; }
@@ -1699,7 +1713,15 @@
       const pale = filled.filter(group => hasToken(tokenOf(style, group.id) + "-edge"));
       const edge = pale.length ? ["match", what, ...pale.flatMap(group => [group.values, colour(tokenOf(style, group.id) + "-edge")]), clear] : null;
       const outline = outlined.length ? ["match", what, outlined.flatMap(group => group.values), true, false] : null;
-      return { fill, edge, edgeWidth: 0.6, edgeFade, solid: 1, line, outline };
+      // Lines of a group marked "dash" (connections, 0.20.0: a gap too wide
+      // dashed, a blocked link dotted) get a layer of their own; points of a
+      // group marked "ring" (a bottleneck on a known list) get a dark ring.
+      const dashedGroups = style.groups.filter(group => group.dash);
+      const dashed = dashedGroups.map(group => ({ id: group.id, dash: group.dash, only: ["match", what, group.values, true, false] }));
+      const plain = dashedGroups.length ? ["match", what, dashedGroups.flatMap(group => group.values), false, true] : null;
+      const ringed = style.groups.filter(group => group.ring);
+      const ring = ringed.length ? ["match", what, ringed.flatMap(group => group.values), true, false] : null;
+      return { fill, edge, edgeWidth: 0.6, edgeFade, solid: 1, line, outline, dashed, plain, ring };
     }
     const role = row.role || "subject";
     const column = colourColumn(row.id), p = profileOf(row.id);
@@ -1768,12 +1790,18 @@
       // Under the outline's anchor: the border, the selection and the names stay on top.
       map.addLayer({ id: layers[0], type: "fill", ...from, metadata: dataset, filter: inside("Polygon"), paint: { "fill-color": paint.fill, "fill-opacity": paint.solid * quiet } }, "nb-outline");
       map.addLayer({ id: layers[1], type: "line", ...from, metadata: dataset, filter: inside("Polygon"), paint: { "line-color": paint.edge || "rgba(0, 0, 0, 0)", "line-width": paint.edgeWidth, "line-opacity": focus && paint.edge ? (paint.edgeFade || 1) : 0 } }, "nb-outline");
-      map.addLayer({ id: layers[2], type: "line", ...from, metadata: dataset, filter: inside("LineString"), paint: { "line-color": paint.line, "line-width": 2, "line-opacity": quiet } }, "nb-outline");
-      map.addLayer({ id: layers[3], type: "circle", ...from, metadata: dataset, filter: inside("Point"), paint: { "circle-color": paint.line, "circle-radius": 4.2, "circle-opacity": quiet, "circle-stroke-color": colour("--paper"), "circle-stroke-width": 1, "circle-stroke-opacity": quiet } }, "nb-outline");
+      map.addLayer({ id: layers[2], type: "line", ...from, metadata: dataset, filter: paint.plain ? ["all", inside("LineString"), paint.plain] : inside("LineString"), paint: { "line-color": paint.line, "line-width": 2, "line-opacity": quiet } }, "nb-outline");
+      map.addLayer({ id: layers[3], type: "circle", ...from, metadata: dataset, filter: inside("Point"), paint: { "circle-color": paint.line, "circle-radius": paint.ring ? ["case", paint.ring, 5, 4.2] : 4.2, "circle-opacity": quiet, "circle-stroke-color": paint.ring ? ["case", paint.ring, colour("--ink"), colour("--paper")] : colour("--paper"), "circle-stroke-width": paint.ring ? ["case", paint.ring, 2.4, 1] : 1, "circle-stroke-opacity": quiet } }, "nb-outline");
+      for (const one of paint.dashed || []) {
+        // A dashed or dotted line (connections): its own layer, round ends so a dot is a dot.
+        const id = `${source}-dash-${one.id}`;
+        layers.push(id);
+        map.addLayer({ id, type: "line", ...from, metadata: dataset, filter: ["all", inside("LineString"), one.only], layout: { "line-cap": "round" }, paint: { "line-color": paint.line, "line-width": 2.4, "line-opacity": quiet, "line-dasharray": one.dash } }, "nb-outline");
+      }
       if (paint.outline) {
         // Areas drawn as an outline only (water core areas): a line along their edge.
         layers.push(`${source}-outline`);
-        map.addLayer({ id: layers[4], type: "line", ...from, metadata: dataset, filter: ["all", inside("Polygon"), paint.outline], paint: { "line-color": paint.line, "line-width": 1.8, "line-opacity": quiet } }, "nb-outline");
+        map.addLayer({ id: `${source}-outline`, type: "line", ...from, metadata: dataset, filter: ["all", inside("Polygon"), paint.outline], paint: { "line-color": paint.line, "line-width": 1.8, "line-opacity": quiet } }, "nb-outline");
       }
       drawn.set(id, { source, layers, clickable: layers, focus, tiles, paint: paintKey(id) });
     }
@@ -1833,9 +1861,12 @@
     // An analysis: the class and its reasons in words come first, the numbers behind them under it.
     const said = feature.properties || {};
     const style = analysis ? styleOf(id) : null, picked = style ? classOf(id, said[style.column]) : null;
-    const why = picked ? `<p class="why"><b>${esc(picked.name)}</b>: ${esc(said["reasons_" + lang] || said.reasons_en || "")}</p>` : "";
+    // Connections (0.20.0) says its words in words_*, and names a state that is no class of its result (a place, a bottleneck).
+    const reason = said["reasons_" + lang] || said.reasons_en || said["words_" + lang] || said.words_en || "";
+    const named = picked ? picked.name : (style && said[style.column] ? t((style.words || "") + said[style.column]) : "");
+    const why = picked || (style && reason) ? `<p class="why">${named ? `<b>${esc(named)}</b>: ` : ""}${esc(reason)}</p>` : "";
     const yesNo = value => (value === true || value === "true" ? t("an_yes") : value === false || value === "false" ? t("an_no") : String(value).slice(0, 200));
-    const cells = Object.entries(said).filter(([k, v]) => v !== null && v !== "" && k !== "nb_inside" && k !== "mvt_id" && !(analysis && (k.startsWith("reasons_") || k === style?.column)))
+    const cells = Object.entries(said).filter(([k, v]) => v !== null && v !== "" && k !== "nb_inside" && k !== "mvt_id" && !(analysis && (k.startsWith("reasons_") || k.startsWith("words_") || k === style?.column)))
       .map(([k, v]) => `<tr><td class="soft">${esc(labels[k] || k)}</td><td>${esc(analysis ? yesNo(v) : String(v).slice(0, 200))}</td></tr>`).join("");
     // The column that numbers a dataset's rows; an analysis numbers its green areas.
     const key = analysis ? (details[id]?.key || "feature_id") : "feature_id";
@@ -2809,7 +2840,7 @@
         $("strip").className = "card " + (failed ? "busy" : "");
         if (told.action === "area_set" && !failed) { panel = null; draft = null; preview = null; drawDraft(); }
         // An analysis was run: the card opens on what changed since the run before.
-        jobJustRan = ["habitat", "core-areas"].includes(told.action) && !failed;
+        jobJustRan = ["habitat", "core-areas", "connections"].includes(told.action) && !failed;
         await reload(told.action === "area_set");
         if (told.action === "check" && !failed) $("stripmsg").textContent = summary(told);
         jobActive = false;
@@ -2829,7 +2860,7 @@
     if (told.action === "area_set") return result.failed ? t("failed") : t("area_saved");
     if (told.action === "share") return result.failed ? t("failed") : t("shared", { file: result.file || "", count: fmt((result.datasets || []).length) });
     if (told.action === "publish") return result.failed ? t("failed") : t("published_done", { folder: result.folder || "", count: fmt((result.datasets || []).length) });
-    if (told.action === "habitat" || told.action === "core-areas") return result.failed ? t("failed") : result.said || t("done");
+    if (["habitat", "core-areas", "connections"].includes(told.action)) return result.failed ? t("failed") : result.said || t("done");
     if (told.action === "harvest_add") return result.failed ? (jobLines.filter(line => line.trim() && !line.startsWith("@@")).slice(-1)[0] || t("failed")) : t("own_added", { title: ownSaving?.title || (result.added || []).join(", ") });
     if (told.action === "harvest_remove") return result.failed ? (jobLines.filter(line => line.trim() && !line.startsWith("@@")).slice(-1)[0] || t("failed")) : t("own_removed", { title: ownSaving?.title || (result.removed || []).join(", ") });
     if (told.action === "fetch_new") {
