@@ -749,16 +749,20 @@
   // Analyses that are planned but not built yet: named, so the plan shows; they cannot be chosen.
   // Core areas (0.19.0) was "roles"; connections came in 0.20.0; overlap
   // across profiles (0.21.0) is step one of the GES map; GES zones come next.
-  const PLANNED = [["ges_zones", "next"]];
+  // 0.22.0: the GES map replaced the planned item "GES zones"; nothing is planned in the list now.
+  const PLANNED = [];
   const anLocked = () => !CAN.change || !!details[ana]?.locked;
   // A count in the analysis's own words ("4 areas"): the card says how.
   const countText = (d, count) => ((Number(count) === 1 && d?.count_label_one) || d?.count_label || "{count}").replaceAll("{count}", fmt(count));
   // A class's name and colour on the map and in the Table: from the run's classes.
   const classOf = (id, value) => (details[id]?.run?.classes || []).find(one => one.id === value) || null;
   // A result's classes as one bar and a list: colour, name, amount, count.
+  // An analysis whose classes are layers that may overlap (the GES map,
+  // 0.22.0) gets no bar: a bar would add them up.
   function classesBlock(d, classes, id = "") {
     if (!classes?.length) return "";
-    return `<div class="classbar" aria-hidden="true">${classes.map(one => `<i style="flex:${Number(one.amount) || 0} 0 0;background:var(${esc(one.colour)})"></i>`).join("")}</div>
+    const bar = d?.layers_overlap ? "" : `<div class="classbar" aria-hidden="true">${classes.map(one => `<i style="flex:${Number(one.amount) || 0} 0 0;background:var(${esc(one.colour)})"></i>`).join("")}</div>`;
+    return `${bar}
       <div class="classes"${id ? ` id="${id}"` : ""}>${classes.map(one => `<i class="sw" style="background:var(${esc(one.colour)})"></i><span>${esc(one.name)}</span><b class="num">${num(one.amount, 0)} ${esc(one.unit)}</b><span class="soft num">${esc(countText(d, one.count))}</span>`).join("")}</div>`;
   }
 
@@ -799,10 +803,13 @@
       <div class="title"><h2 id="an-title">${esc(title(row))}</h2><span class="grow"></span><i class="dot will_harvest"></i></div>
       <div class="inner">${body}</div></div>`;
       }
+      // The result's label says what its numbers count (0.22.0): a card whose
+      // counts follow the surroundings switch (uses_around) says "the whole
+      // study area" when it is on; the other cards always count the area itself.
       body = `<p class="question" id="an-question">${esc(d.question)}</p>
         ${picker}
         ${d.stale && !locked ? `<div class="notice warn" id="an-stale">${esc(t("an_stale"))}</div>` : ""}
-        <div class="part"><span class="label">${esc(area ? t("an_result_inside", { area }) : t("an_h_result"))}</span>${result}</div>
+        <div class="part"><span class="label">${esc(d.uses_around && showAround ? t("an_result_whole") : area ? t("an_result_inside", { area }) : t("an_h_result"))}</span>${result}</div>
         ${mapSwitches(d)}
         ${linesBlock}
         ${run ? `<p class="soft small" id="an-made" title="${esc(made)}">${esc(t("an_ran", { date: shortDay(run.run_at) }))}</p>` : ""}
