@@ -147,12 +147,17 @@
   const CAN = { change: !FILES, sort: !FILES, docs: !FILES, history: !FILES, removed: !FILES,
                 watch: !FILES, download: FILES };
   // The file that holds the answer to a question, or null when no file does.
-  // (An analysis has one saved card: the profile "general", with the settings it was made with.)
-  const fileOf = (path, values) => ({ "/words": "words.json", "/state": "state.json", "/catalogue": "catalogue.json",
-                                      "/surroundings": "surroundings.json",
-                                      "/profile": `profile/${encodeURIComponent(values.id || "")}.json`,
-                                      "/rows": `rows/${encodeURIComponent(values.id || "")}/${Math.floor((values.offset || 0) / 100)}.json`,
-                                      "/dataset": `dataset/${encodeURIComponent(values.id || "")}.${lang}.json` })[path] || null;
+  // An analysis published since 0.23.0 has a card and a Table per profile
+  // (values.profile; its Table also per language); published earlier, one
+  // card: the profile "general", with the settings it was made with.
+  const fileOf = (path, values) => {
+    const id = encodeURIComponent(values.id || ""), own = values.profile ? `${id}--${encodeURIComponent(values.profile)}` : id;
+    return ({ "/words": "words.json", "/state": "state.json", "/catalogue": "catalogue.json",
+              "/surroundings": "surroundings.json",
+              "/profile": `profile/${id}.json`,
+              "/rows": `rows/${values.profile ? `${own}--${lang}` : id}/${Math.floor((values.offset || 0) / 100)}.json`,
+              "/dataset": `dataset/${own}.${lang}.json` })[path] || null;
+  };
 
   async function ask(path, values) {
     if (FILES) {
@@ -232,8 +237,11 @@
   try { const before = localStorage.getItem("nb-profile"); if (before && !anProfiles.habitat_quality) anProfiles.habitat_quality = before; } catch (e) { /* no storage here */ }
   profile = anProfiles.habitat_quality || "general";
   // The profile of any analysis: the shown one's, or the one last chosen for it, or its own default.
-  const profileFor = id => (id === ana ? profile : (anProfiles[id] || rowOf(id)?.default_profile || "general"));
-  function syncProfile() { if (ana) profile = anProfiles[ana] || rowOf(ana)?.default_profile || "general"; }
+  // Published (0.23.0): only the profiles that went online can be shown; a
+  // profile remembered from the app or an earlier visit falls back to the first.
+  const publishedProfile = (id, wanted) => { const list = FILES ? rowOf(id)?.published_profiles : null; return list?.length && !list.includes(wanted) ? (rowOf(id).default_profile || list[0]) : wanted; };
+  const profileFor = id => publishedProfile(id, id === ana ? profile : (anProfiles[id] || rowOf(id)?.default_profile || "general"));
+  function syncProfile() { if (ana) profile = publishedProfile(ana, anProfiles[ana] || rowOf(ana)?.default_profile || "general"); }
   let openGroup = null;      // the group of settings that is open on the analysis card (one at a time)
   // The surroundings switch (0.21.0): an analysis is computed on the study
   // area with its buffer, and the map shows Assen only. Switched on, the
@@ -245,7 +253,9 @@
   const partsOff = new Set();
   function freshAnalysisMap() { showAround = false; partsOff.clear(); }
   // What a question about a dataset carries: for an analysis also the profile.
-  const about = id => (rowOf(id)?.analysis && !FILES ? { id, profile: profileFor(id), ...(showAround ? { around: 1 } : {}) } : { id });
+  // Published, an analysis's files are per profile when it says which went online (0.23.0).
+  const about = id => (rowOf(id)?.analysis && !FILES ? { id, profile: profileFor(id), ...(showAround ? { around: 1 } : {}) }
+    : rowOf(id)?.analysis && rowOf(id)?.published_profiles?.length ? { id, profile: profileFor(id) } : { id });
   // The groups of the Data list come from the collection (groups.csv,
   // 0.18.0): their order and their words. Without the file, or with data
   // published before 0.18.0, the page's own order and words (GROUP_ORDER).
@@ -788,8 +798,10 @@
       const option = one => `<option value="${esc(one.id)}" ${one.id === d.profile ? "selected" : ""} ${one.disabled ? 'class="off"' : ""}>${esc(one.title)}${one.disabled ? ` (${esc(one.disabled_note)})` : one.has_result ? "" : ` (${esc(t("an_profile_no_result"))})`}</option>`;
       const list = d.profiles || [];
       const options = list.some(one => one.group) ? [...new Set(list.map(one => one.group))].map(group => { const these = list.filter(one => one.group === group); return `<optgroup label="${esc(these[0].group_title || group)}">${these.map(option).join("")}</optgroup>`; }).join("") : list.map(option).join("");
-      // Overlap (0.21.0) counts all profiles at once: no picker.
-      const picker = locked || d.needs_files || !list.length ? "" : `<label class="profilerow"><span class="soft small">${esc(t("an_profile"))}</span><select id="an-profile" aria-label="${esc(t("an_profile"))}">${options}</select></label>`;
+      // Overlap (0.21.0) counts all profiles at once: no picker. Published
+      // (0.23.0), the picker offers the profiles that went online.
+      const canPick = !locked || (FILES && list.length > 1);
+      const picker = !canPick || d.needs_files || !list.length ? "" : `<label class="profilerow"><span class="soft small">${esc(t("an_profile"))}</span><select id="an-profile" aria-label="${esc(t("an_profile"))}">${options}</select></label>`;
       // Lines under the result: values without a source, and what the result can't hold.
       const lines = [...(run?.lines || []), ...(d.lines || [])];
       const linesBlock = lines.length ? `<div class="an-lines" id="an-lines">${lines.map(line => `<p class="small soft">${esc(line)}</p>`).join("")}</div>` : "";
@@ -1097,7 +1109,9 @@
     rowsFor(row.id);
     const p = profileOf(row.id), q = rowsQuery, page = rowsPage && rowsPage.id === row.id ? rowsPage : null;
     // Published: a dataset too large for pages, or without rows to tell apart.
-    if (FILES && (!row.table || row.table.too_large)) {
+    // An analysis has a Table per profile (0.23.0).
+    const table = FILES && row.tables_by_profile ? row.tables_by_profile[profileFor(row.id)] : row.table;
+    if (FILES && (!table || table.too_large)) {
       hero.innerHTML = `<div class="herohead"><h1>${esc(title(row))}</h1></div><div class="herobody"><p class="empty" id="table-download">${esc(t("table_download"))}<br><br>
         ${row.download ? `<a class="button main" href="${esc(row.download.file)}" download>${esc(t("download"))} (${bytes(row.download.bytes)})</a>` : ""}</p></div>`;
       return;
@@ -1818,7 +1832,8 @@
     const wanted = onMap();
     // The chosen one is drawn in full; any other kept on the map is drawn
     // quieter (45%, no edge). When the choice changes, both are drawn again.
-    const tilesOf = id => (FILES ? (rowOf(id).tiles ? new URL(rowOf(id).tiles, document.baseURI).href : null) : (tiled.get(tileKey(id)) || null));
+    // Published: an analysis has a tile file per profile (0.23.0), a dataset one.
+    const tilesOf = id => { if (!FILES) return tiled.get(tileKey(id)) || null; const row = rowOf(id), file = row.tiles_by_profile?.[profileFor(id)] || row.tiles; return file ? new URL(file, document.baseURI).href : null; };
     for (const [id, kept] of [...drawn]) if (!wanted.includes(id) || kept.focus !== isFocus(id) || kept.tiles !== tilesOf(id) || kept.paint !== paintKey(id)) removeDataset(id);
     for (const id of wanted) {
       if (drawn.has(id)) continue;
